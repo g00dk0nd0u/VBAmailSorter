@@ -144,9 +144,28 @@ Public Function GroupPredictions(ByVal mails As Collection) As Object
         key = mail.Prediction.FirstKey: If Len(key) = 0 Then key = "__NO_CANDIDATE__"
         mail.GroupKey = key
         If Not groups.Exists(key) Then Set bucket = New Collection: groups.Add key, bucket
-        groups(key).Add mail
+        AddMailByConfidence groups(key), mail
     Next
     Set GroupPredictions = groups
+End Function
+
+Private Sub AddMailByConfidence(ByVal bucket As Collection, ByVal mail As clsMailRecord)
+    Dim position As Long, score As Double, existing As clsMailRecord
+    score = FirstCandidateScore(mail)
+    For position = 1 To bucket.Count
+        Set existing = bucket(position)
+        If score > FirstCandidateScore(existing) Then
+            bucket.Add mail, , position
+            Exit Sub
+        End If
+    Next
+    bucket.Add mail
+End Sub
+
+Private Function FirstCandidateScore(ByVal mail As clsMailRecord) As Double
+    If Not mail.Prediction Is Nothing Then
+        If mail.Prediction.Count > 0 Then FirstCandidateScore = CDbl(mail.Prediction.Scores(1))
+    End If
 End Function
 
 Public Function CountVisiblePredictionGroups(ByVal mails As Collection, ByVal visibleByEntryID As Object) As Long

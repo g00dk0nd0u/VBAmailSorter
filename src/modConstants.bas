@@ -7,6 +7,7 @@ Public Const MS_TRAINING_DAYS As Long = 30
 Public Const MS_REFRESH_HOURS As Double = 72#
 Public Const MS_MIN_CONFIDENCE As Double = 0.5
 Public Const MS_MAX_CANDIDATES As Long = 2
+Public Const MS_MAX_SUBJECT_TOKENS As Long = 64
 Public Const olMailItem As Long = 0
 Public Const olFolderInbox As Long = 6
 Public Const olFolderDeletedItems As Long = 3

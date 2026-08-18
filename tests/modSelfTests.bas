@@ -8,12 +8,15 @@ Public Sub RunAllMailSorterTests()
     mPassed = 0: mFailed = 0
     TestNormalization
     TestTokenization
+    TestJapaneseNormalization
+    TestJapaneseTokenization
     TestMailFolderItemType
     TestRecipientFeatures
     TestAggregation
     TestFeatureIndex
     TestScoring
     TestCandidates
+    TestAmbiguousConfidence
     TestGroupingAndNoCandidate
     TestUICompactionModel
     TestFolderCollision
@@ -36,6 +39,28 @@ Private Sub TestTokenization()
     Dim c As Collection: Set c = SubjectTokens("RE: Project Project RFI-012")
     AssertTrue "unique tokens", c.Count = 2
     AssertEqual "token normalized", "project", CStr(c(1))
+End Sub
+
+Private Sub TestJapaneseNormalization()
+    AssertEqual "Japanese subject survives", "設備定例 議事録 project-a", NormalizeSubject("RE: 設備定例 議事録 Project-A")
+    AssertEqual "Japanese contiguous subject survives", "防水納まり確認", NormalizeSubject("防水納まり確認")
+    AssertEqual "mixed project code survives", "pj123_基礎躯体図", NormalizeSubject("PJ123_基礎躯体図")
+    AssertEqual "Japanese punctuation becomes spaces", "設備 定例 議事録", NormalizeSubject("設備【定例】：議事録")
+    AssertEqual "ConversationTopic normalization preserves Japanese", "防水納まり確認", NormalizeSubject("RE: 防水納まり確認")
+End Sub
+
+Private Sub TestJapaneseTokenization()
+    Dim tokens As Collection, longSubject As String, i As Long
+    Set tokens = SubjectTokens("防水納まり確認")
+    AssertTrue "Japanese full segment token", HasToken(tokens, "防水納まり確認")
+    AssertTrue "Japanese 2-gram token", HasToken(tokens, "防水")
+    AssertTrue "Japanese 3-gram token", HasToken(tokens, "防水納")
+    Set tokens = SubjectTokens("PJ123_基礎躯体図")
+    AssertTrue "mixed ASCII code token", HasToken(tokens, "pj123_基礎躯体図")
+    AssertTrue "mixed Japanese n-gram", HasToken(tokens, "基礎")
+    For i = 1 To 100: longSubject = longSubject & ChrW$(&H4E00 + i): Next
+    Set tokens = SubjectTokens(longSubject)
+    AssertTrue "Japanese token count bounded", tokens.Count = MS_MAX_SUBJECT_TOKENS
 End Sub
 
 Private Sub TestMailFolderItemType()
@@ -95,12 +120,27 @@ Private Sub TestCandidates()
     AssertTrue "descending candidates", CDbl(p.Scores(1)) >= CDbl(p.Scores(p.Count))
 End Sub
 
+Private Sub TestAmbiguousConfidence()
+    Dim raw As Object, support As Object, prediction As clsPrediction
+    Set raw = CreateObject("Scripting.Dictionary"): Set support = CreateObject("Scripting.Dictionary")
+    raw("A") = 1#: raw("B") = 0.9: support("A") = 0.5: support("B") = 0.5
+    Set prediction = RankCandidates(raw, support)
+    AssertTrue "weak ambiguous evidence has no recommendation", prediction.Count = 0
+    support("A") = 3#: support("B") = 3#: raw("B") = 1#
+    Set prediction = RankCandidates(raw, support)
+    AssertTrue "equal strong evidence is not a single recommendation", prediction.Count = 2
+End Sub
+
 Private Sub TestGroupingAndNoCandidate()
-    Dim mails As New Collection, a As clsMailRecord, b As clsMailRecord, groups As Object
-    Set a = SampleMail(): a.EntryID = "1": Set a.Prediction = New clsPrediction: a.Prediction.AddCandidate "S|F", 0.8
-    Set b = SampleMail(): b.EntryID = "2": Set b.Prediction = New clsPrediction
-    mails.Add a: mails.Add b: Set groups = GroupPredictions(mails)
+    Dim mails As New Collection, low As clsMailRecord, high As clsMailRecord, tied As clsMailRecord, none As clsMailRecord, groups As Object
+    Set low = SampleMail(): low.EntryID = "low": Set low.Prediction = New clsPrediction: low.Prediction.AddCandidate "S|F", 0.6
+    Set high = SampleMail(): high.EntryID = "high": Set high.Prediction = New clsPrediction: high.Prediction.AddCandidate "S|F", 0.9
+    Set tied = SampleMail(): tied.EntryID = "tied": Set tied.Prediction = New clsPrediction: tied.Prediction.AddCandidate "S|F", 0.9
+    Set none = SampleMail(): none.EntryID = "none": Set none.Prediction = New clsPrediction
+    mails.Add low: mails.Add high: mails.Add tied: mails.Add none: Set groups = GroupPredictions(mails)
     AssertTrue "first-candidate grouping", groups.Exists("S|F")
+    AssertTrue "confidence descending", groups("S|F")(1).EntryID = "high" And groups("S|F")(3).EntryID = "low"
+    AssertTrue "equal confidence stable order", groups("S|F")(2).EntryID = "tied"
     AssertTrue "no-candidate section", groups.Exists("__NO_CANDIDATE__")
 End Sub
 
@@ -168,6 +208,13 @@ Private Function SampleMail() As clsMailRecord
     m.SenderAddress = "Alice@example.com": m.ToText = "team@example.com": m.CCText = "boss@example.com"
     m.Subject = "RE: Project RFI-012": m.ConversationTopic = "Project RFI-012"
     Set SampleMail = m
+End Function
+
+Private Function HasToken(ByVal tokens As Collection, ByVal expected As String) As Boolean
+    Dim token As Variant
+    For Each token In tokens
+        If CStr(token) = expected Then HasToken = True: Exit Function
+    Next
 End Function
 
 Private Sub AssertTrue(ByVal name As String, ByVal condition As Boolean)
