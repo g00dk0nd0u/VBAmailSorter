@@ -2,13 +2,21 @@ Attribute VB_Name = "modPredictor"
 Option Explicit
 
 Public Sub AddMailFeatures(ByVal stats As Object, ByVal mail As clsMailRecord, ByVal destinationKey As String, ByVal weight As Double)
+    Dim value As Variant
     AddStat stats, "prior", "*", destinationKey, weight
     AddStat stats, "topic", NormalizeSubject(mail.ConversationTopic), destinationKey, weight
     AddStat stats, "sender", NormalizeAddress(mail.SenderAddress), destinationKey, weight
-    AddStat stats, "to", NormalizeRecipients(mail.ToText), destinationKey, weight
-    AddStat stats, "cc", NormalizeRecipients(mail.CCText), destinationKey, weight
-    Dim token As Variant
-    For Each token In SubjectTokens(mail.Subject): AddStat stats, "token", CStr(token), destinationKey, weight: Next
+    For Each value In RecipientTokens(mail.ToText)
+        AddStat stats, "to", CStr(value), destinationKey, weight
+    Next
+    For Each value In RecipientTokens(mail.CCText)
+        AddStat stats, "cc", CStr(value), destinationKey, weight
+    Next
+    AddStat stats, "tolist", NormalizeRecipients(mail.ToText), destinationKey, weight
+    AddStat stats, "cclist", NormalizeRecipients(mail.CCText), destinationKey, weight
+    For Each value In SubjectTokens(mail.Subject)
+        AddStat stats, "token", CStr(value), destinationKey, weight
+    Next
 End Sub
 
 Private Sub AddStat(ByVal stats As Object, ByVal feature As String, ByVal value As String, ByVal folderKey As String, ByVal amount As Double)
@@ -33,19 +41,66 @@ Public Function SupportShrink(ByVal support As Double) As Double
     SupportShrink = support / (support + 2#)
 End Function
 
-Public Function PredictMail(ByVal mail As clsMailRecord, ByVal stats As Object, ByVal folders As Object) As clsPrediction
-    Dim raw As Object, support As Object, key As Variant, p() As String, featureValue As String
-    Dim folderKey As String, contribution As Double, weights As Object
+Public Function BuildFeatureIndex(ByVal stats As Object, ByVal folders As Object) As Object
+    Dim index As Object, key As Variant, parts() As String
+    Dim featureKey As String, destinations As Object
+    Set index = CreateObject("Scripting.Dictionary")
+    For Each key In stats.Keys
+        parts = Split(CStr(key), vbTab)
+        If UBound(parts) = 2 And folders.Exists(parts(2)) And IsKnownFeature(parts(0)) Then
+            featureKey = parts(0) & vbTab & parts(1)
+            If Not index.Exists(featureKey) Then
+                Set destinations = CreateObject("Scripting.Dictionary")
+                index.Add featureKey, destinations
+            End If
+            index(featureKey)(parts(2)) = CDbl(stats(key))
+        End If
+    Next
+    Set BuildFeatureIndex = index
+End Function
+
+Private Function IsKnownFeature(ByVal feature As String) As Boolean
+    Select Case feature
+        Case "prior", "topic", "sender", "to", "cc", "tolist", "cclist", "token": IsKnownFeature = True
+    End Select
+End Function
+
+Public Function MailFeatureKeys(ByVal mail As clsMailRecord) As Collection
+    Dim result As New Collection, seen As Object, value As Variant
+    Set seen = CreateObject("Scripting.Dictionary")
+    AddFeatureKey result, seen, "prior", "*"
+    AddFeatureKey result, seen, "topic", NormalizeSubject(mail.ConversationTopic)
+    AddFeatureKey result, seen, "sender", NormalizeAddress(mail.SenderAddress)
+    For Each value In RecipientTokens(mail.ToText): AddFeatureKey result, seen, "to", CStr(value): Next
+    For Each value In RecipientTokens(mail.CCText): AddFeatureKey result, seen, "cc", CStr(value): Next
+    AddFeatureKey result, seen, "tolist", NormalizeRecipients(mail.ToText)
+    AddFeatureKey result, seen, "cclist", NormalizeRecipients(mail.CCText)
+    For Each value In SubjectTokens(mail.Subject): AddFeatureKey result, seen, "token", CStr(value): Next
+    Set MailFeatureKeys = result
+End Function
+
+Private Sub AddFeatureKey(ByVal result As Collection, ByVal seen As Object, ByVal feature As String, ByVal value As String)
+    Dim key As String
+    If Len(value) = 0 Then Exit Sub
+    key = feature & vbTab & value
+    If Not seen.Exists(key) Then seen.Add key, True: result.Add key
+End Sub
+
+Public Function PredictMail(ByVal mail As clsMailRecord, ByVal index As Object) As clsPrediction
+    Dim raw As Object, support As Object, featureKey As Variant
+    Dim destinations As Object, folderKey As Variant, feature As String
+    Dim contribution As Double, weights As Object
     Set raw = CreateObject("Scripting.Dictionary"): Set support = CreateObject("Scripting.Dictionary")
     Set weights = FeatureWeights()
-    For Each key In stats.Keys
-        p = Split(CStr(key), vbTab)
-        If UBound(p) = 2 And folders.Exists(p(2)) Then
-            featureValue = FeatureValue(mail, p(0))
-            If (p(0) = "token" And TokenExists(mail.Subject, p(1))) Or (p(0) <> "token" And featureValue = p(1)) Then
-                folderKey = p(2): contribution = CDbl(stats(key)) * CDbl(weights(p(0)))
-                AddNumber raw, folderKey, contribution: AddNumber support, folderKey, CDbl(stats(key))
-            End If
+    For Each featureKey In MailFeatureKeys(mail)
+        If index.Exists(CStr(featureKey)) Then
+            feature = Left$(CStr(featureKey), InStr(CStr(featureKey), vbTab) - 1)
+            Set destinations = index(CStr(featureKey))
+            For Each folderKey In destinations.Keys
+                contribution = CDbl(destinations(folderKey)) * CDbl(weights(feature))
+                AddNumber raw, CStr(folderKey), contribution
+                AddNumber support, CStr(folderKey), CDbl(destinations(folderKey))
+            Next
         End If
     Next
     Set PredictMail = RankCandidates(raw, support)
@@ -53,29 +108,13 @@ End Function
 
 Private Function FeatureWeights() As Object
     Dim d As Object: Set d = CreateObject("Scripting.Dictionary")
-    d("topic") = 5#: d("sender") = 3.5: d("to") = 3#: d("token") = 2#: d("cc") = 1#: d("prior") = 0.35
+    d("topic") = 5#: d("sender") = 3.5: d("to") = 3#: d("token") = 2#
+    d("cc") = 1#: d("tolist") = 0.5: d("cclist") = 0.2: d("prior") = 0.35
     Set FeatureWeights = d
 End Function
 
-Private Function FeatureValue(ByVal m As clsMailRecord, ByVal feature As String) As String
-    Select Case feature
-        Case "topic": FeatureValue = NormalizeSubject(m.ConversationTopic)
-        Case "sender": FeatureValue = NormalizeAddress(m.SenderAddress)
-        Case "to": FeatureValue = NormalizeRecipients(m.ToText)
-        Case "cc": FeatureValue = NormalizeRecipients(m.CCText)
-        Case "prior": FeatureValue = "*"
-    End Select
-End Function
-
-Private Function TokenExists(ByVal subject As String, ByVal wanted As String) As Boolean
-    Dim token As Variant
-    For Each token In SubjectTokens(subject)
-        If CStr(token) = wanted Then TokenExists = True: Exit Function
-    Next
-End Function
-
-Private Sub AddNumber(ByVal d As Object, ByVal key As String, ByVal amount As Double)
-    If d.Exists(key) Then d(key) = CDbl(d(key)) + amount Else d.Add key, amount
+Private Sub AddNumber(ByVal values As Object, ByVal key As String, ByVal amount As Double)
+    If values.Exists(key) Then values(key) = CDbl(values(key)) + amount Else values.Add key, amount
 End Sub
 
 Public Function RankCandidates(ByVal raw As Object, ByVal support As Object) As clsPrediction
@@ -86,7 +125,6 @@ Public Function RankCandidates(ByVal raw As Object, ByVal support As Object) As 
     Next
     If maximum <= 0 Then Set RankCandidates = result: Exit Function
     For Each key In raw.Keys
-        'Relative evidence score: deliberately not presented as a probability.
         score = ((CDbl(raw(key)) + 0.25) / (maximum + 0.25)) * SupportShrink(CDbl(support(key)))
         If score > best Then
             second = best: secondKey = bestKey: best = score: bestKey = CStr(key)
@@ -100,13 +138,24 @@ Public Function RankCandidates(ByVal raw As Object, ByVal support As Object) As 
 End Function
 
 Public Function GroupPredictions(ByVal mails As Collection) As Object
-    Dim groups As Object, m As clsMailRecord, key As String, bucket As Collection
+    Dim groups As Object, mail As clsMailRecord, key As String, bucket As Collection
     Set groups = CreateObject("Scripting.Dictionary")
-    For Each m In mails
-        key = m.Prediction.FirstKey: If Len(key) = 0 Then key = "__NO_CANDIDATE__"
-        m.GroupKey = key
+    For Each mail In mails
+        key = mail.Prediction.FirstKey: If Len(key) = 0 Then key = "__NO_CANDIDATE__"
+        mail.GroupKey = key
         If Not groups.Exists(key) Then Set bucket = New Collection: groups.Add key, bucket
-        groups(key).Add m
+        groups(key).Add mail
     Next
     Set GroupPredictions = groups
+End Function
+
+Public Function CountVisiblePredictionGroups(ByVal mails As Collection, ByVal visibleByEntryID As Object) As Long
+    Dim groups As Object, mail As clsMailRecord
+    Set groups = CreateObject("Scripting.Dictionary")
+    For Each mail In mails
+        If visibleByEntryID.Exists(mail.EntryID) Then
+            If CBool(visibleByEntryID(mail.EntryID)) And Not groups.Exists(mail.GroupKey) Then groups.Add mail.GroupKey, True
+        End If
+    Next
+    CountVisiblePredictionGroups = groups.Count
 End Function

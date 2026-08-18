@@ -2,7 +2,7 @@ Attribute VB_Name = "modMailSorter"
 Option Explicit
 
 Public Sub RunMailSorter()
-    Dim source As Object, mails As Collection, stats As Object, folders As Object
+    Dim source As Object, mails As Collection, stats As Object, folders As Object, featureIndex As Object
     Dim m As clsMailRecord, form As frmMailSorter
     On Error GoTo Failed
     Set source = Application.ActiveExplorer.CurrentFolder
@@ -15,7 +15,8 @@ Public Sub RunMailSorter()
         SafeWriteModel stats, folders
     End If
     Set mails = ReadLatestMailMetadata(source)
-    For Each m In mails: Set m.Prediction = PredictMail(m, stats, folders): Next
+    Set featureIndex = BuildFeatureIndex(stats, folders)
+    For Each m In mails: Set m.Prediction = PredictMail(m, featureIndex): Next
     Set form = New frmMailSorter
     form.LoadData mails, folders, stats
     form.Show

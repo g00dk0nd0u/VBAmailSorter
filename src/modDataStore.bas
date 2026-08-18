@@ -18,8 +18,22 @@ Public Function DataPath(ByVal fileName As String) As String
 End Function
 
 Public Function ReadModel(ByRef stats As Object, ByRef folders As Object) As Boolean
+    Dim fso As Object
     Set stats = CreateObject("Scripting.Dictionary"): Set folders = CreateObject("Scripting.Dictionary")
-    ReadModel = ReadStatsFile(DataPath("model.tsv"), stats) And ReadFoldersFile(DataPath("folders.tsv"), folders)
+    If ReadStatsFile(DataPath("model.tsv"), stats) And ReadFoldersFile(DataPath("folders.tsv"), folders) Then
+        If Not PairFilesMatch(DataPath("model.tsv"), DataPath("folders.tsv")) Then GoTo TryBackup
+        ReadModel = True
+        Exit Function
+    End If
+TryBackup:
+    stats.RemoveAll: folders.RemoveAll
+    If ReadStatsFile(DataPath("model.bak"), stats) And ReadFoldersFile(DataPath("folders.bak"), folders) Then
+        If Not PairFilesMatch(DataPath("model.bak"), DataPath("folders.bak")) Then Exit Function
+        Set fso = CreateObject("Scripting.FileSystemObject")
+        fso.CopyFile DataPath("model.bak"), DataPath("model.tsv"), True
+        fso.CopyFile DataPath("folders.bak"), DataPath("folders.tsv"), True
+        ReadModel = True
+    End If
 End Function
 
 Public Function IsValidModelRecord(ByVal line As String) As Boolean
@@ -57,7 +71,7 @@ Private Function ReadFoldersFile(ByVal path As String, ByVal folders As Object) 
     Set stream = CreateObject("Scripting.FileSystemObject").OpenTextFile(path, 1, False, -1)
     Do While Not stream.AtEndOfStream
         line = stream.ReadLine
-        If Len(line) > 0 Then
+        If Len(line) > 0 And Left$(line, 1) <> "#" Then
             p = Split(line, vbTab): If UBound(p) <> 2 Then GoTo BadFile
             folders(FolderKey(p(0), p(1))) = p(2)
         End If
@@ -68,18 +82,82 @@ BadFile:
     folders.RemoveAll
 End Function
 
+Public Function PairIdsMatch(ByVal modelPairID As String, ByVal folderPairID As String) As Boolean
+    PairIdsMatch = (modelPairID = folderPairID)
+End Function
+
+Private Function PairFilesMatch(ByVal modelPath As String, ByVal folderPath As String) As Boolean
+    PairFilesMatch = PairIdsMatch(ReadPairID(modelPath), ReadPairID(folderPath))
+End Function
+
+Private Function ReadPairID(ByVal path As String) As String
+    Dim stream As Object, line As String, parts() As String
+    On Error GoTo Nope
+    Set stream = CreateObject("Scripting.FileSystemObject").OpenTextFile(path, 1, False, -1)
+    If Not stream.AtEndOfStream Then line = stream.ReadLine
+    stream.Close
+    parts = Split(line, vbTab)
+    If UBound(parts) = 1 And parts(0) = "#pair" Then ReadPairID = parts(1)
+Nope:
+End Function
+
 Public Sub SafeWriteModel(ByVal stats As Object, ByVal folders As Object, Optional ByVal updateRefreshTime As Boolean = True)
+    Dim checkedStats As Object, checkedFolders As Object, pairID As String
     EnsureDataDirectory
-    WriteStats DataPath("model.tmp"), stats
-    WriteFolders DataPath("folders.tmp"), folders
+    pairID = Format$(Now, "yyyymmddhhnnss") & CStr(CLng(Timer * 100))
+    On Error GoTo Failed
+    WriteStats DataPath("model.tmp"), stats, pairID
+    WriteFolders DataPath("folders.tmp"), folders, pairID
+    Set checkedStats = CreateObject("Scripting.Dictionary")
+    Set checkedFolders = CreateObject("Scripting.Dictionary")
+    If Not ReadStatsFile(DataPath("model.tmp"), checkedStats) Then Err.Raise vbObjectError + 210, , "Temporary model validation failed"
+    If Not ReadFoldersFile(DataPath("folders.tmp"), checkedFolders) Then Err.Raise vbObjectError + 211, , "Temporary folder validation failed"
+    If Not PairFilesMatch(DataPath("model.tmp"), DataPath("folders.tmp")) Then Err.Raise vbObjectError + 213, , "Temporary model pair mismatch"
+    BackupCurrentModel
+    On Error GoTo RollBack
     ReplaceFile DataPath("model.tmp"), DataPath("model.tsv")
     ReplaceFile DataPath("folders.tmp"), DataPath("folders.tsv")
     If updateRefreshTime Then WriteState Now
+    Exit Sub
+RollBack:
+    RestoreModelBackup
+Failed:
+    On Error Resume Next
+    If Len(Dir$(DataPath("model.tmp"))) > 0 Then Kill DataPath("model.tmp")
+    If Len(Dir$(DataPath("folders.tmp"))) > 0 Then Kill DataPath("folders.tmp")
+    On Error GoTo 0
+    Err.Raise vbObjectError + 212, MS_APP_NAME, "The previous model was retained because saving failed."
 End Sub
 
-Private Sub WriteStats(ByVal path As String, ByVal stats As Object)
+Private Sub BackupCurrentModel()
+    Dim fso As Object: Set fso = CreateObject("Scripting.FileSystemObject")
+    If HasCompleteModelPair(Len(Dir$(DataPath("model.tsv"))) > 0, Len(Dir$(DataPath("folders.tsv"))) > 0) Then
+        If PairFilesMatch(DataPath("model.tsv"), DataPath("folders.tsv")) Then
+            fso.CopyFile DataPath("model.tsv"), DataPath("model.bak"), True
+            fso.CopyFile DataPath("folders.tsv"), DataPath("folders.bak"), True
+        End If
+    ElseIf Not HasCompleteModelPair(Len(Dir$(DataPath("model.bak"))) > 0, Len(Dir$(DataPath("folders.bak"))) > 0) Then
+        If Len(Dir$(DataPath("model.bak"))) > 0 Then Kill DataPath("model.bak")
+        If Len(Dir$(DataPath("folders.bak"))) > 0 Then Kill DataPath("folders.bak")
+    End If
+End Sub
+
+Public Function HasCompleteModelPair(ByVal modelExists As Boolean, ByVal foldersExist As Boolean) As Boolean
+    HasCompleteModelPair = modelExists And foldersExist
+End Function
+
+Private Sub RestoreModelBackup()
+    Dim fso As Object: Set fso = CreateObject("Scripting.FileSystemObject")
+    On Error Resume Next
+    If Len(Dir$(DataPath("model.bak"))) > 0 Then fso.CopyFile DataPath("model.bak"), DataPath("model.tsv"), True ElseIf Len(Dir$(DataPath("model.tsv"))) > 0 Then Kill DataPath("model.tsv")
+    If Len(Dir$(DataPath("folders.bak"))) > 0 Then fso.CopyFile DataPath("folders.bak"), DataPath("folders.tsv"), True ElseIf Len(Dir$(DataPath("folders.tsv"))) > 0 Then Kill DataPath("folders.tsv")
+    On Error GoTo 0
+End Sub
+
+Private Sub WriteStats(ByVal path As String, ByVal stats As Object, ByVal pairID As String)
     Dim stream As Object, key As Variant, p() As String
     Set stream = CreateObject("Scripting.FileSystemObject").CreateTextFile(path, True, True)
+    stream.WriteLine "#pair" & vbTab & pairID
     stream.WriteLine "#feature" & vbTab & "value" & vbTab & "folder-key" & vbTab & "weighted-count"
     For Each key In stats.Keys
         p = Split(CStr(key), vbTab)
@@ -88,9 +166,10 @@ Private Sub WriteStats(ByVal path As String, ByVal stats As Object)
     stream.Close
 End Sub
 
-Private Sub WriteFolders(ByVal path As String, ByVal folders As Object)
+Private Sub WriteFolders(ByVal path As String, ByVal folders As Object, ByVal pairID As String)
     Dim stream As Object, key As Variant, sid As String, eid As String
     Set stream = CreateObject("Scripting.FileSystemObject").CreateTextFile(path, True, True)
+    stream.WriteLine "#pair" & vbTab & pairID
     For Each key In folders.Keys
         SplitFolderKey CStr(key), sid, eid
         stream.WriteLine sid & vbTab & eid & vbTab & SanitizeField(CStr(folders(key)))

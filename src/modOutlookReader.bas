@@ -65,7 +65,7 @@ Private Function IsTrainableFolder(ByVal folder As Object, ByVal source As Objec
     Dim excluded As Variant, x As Variant
     On Error GoTo No
     If folder.EntryID = source.EntryID Then Exit Function
-    If folder.DefaultItemType <> olMail Then Exit Function
+    If Not IsMailItemType(folder.DefaultItemType) Then Exit Function
     excluded = Array(olFolderDeletedItems, olFolderDrafts, olFolderJunk, olFolderOutbox, olFolderSentMail)
     For Each x In excluded
         If folder.EntryID = Application.Session.GetDefaultFolder(CLng(x)).EntryID Then Exit Function
@@ -73,6 +73,51 @@ Private Function IsTrainableFolder(ByVal folder As Object, ByVal source As Objec
     IsTrainableFolder = True
 No:
 End Function
+
+Public Function IsMailItemType(ByVal defaultItemType As Long) As Boolean
+    IsMailItemType = (defaultItemType = olMailItem)
+End Function
+
+Public Function ReconcileAffectedFolders(ByVal currentStats As Object, ByVal affectedFolders As Object, ByRef reconciledStats As Object) As Boolean
+    Dim key As Variant, folder As Object
+    On Error GoTo Failed
+    Set reconciledStats = CloneStatistics(currentStats)
+    For Each key In affectedFolders.Keys
+        Set folder = ResolveFolder(CStr(key))
+        If folder Is Nothing Then GoTo Failed
+        RemoveFolderStatistics reconciledStats, CStr(key)
+        ScanOneFolder folder, reconciledStats, CStr(key), Now - MS_TRAINING_DAYS
+    Next
+    ReconcileAffectedFolders = True
+    Exit Function
+Failed:
+    Set reconciledStats = Nothing
+End Function
+
+Private Function CloneStatistics(ByVal source As Object) As Object
+    Dim result As Object, key As Variant
+    Set result = CreateObject("Scripting.Dictionary")
+    For Each key In source.Keys: result.Add CStr(key), CDbl(source(key)): Next
+    Set CloneStatistics = result
+End Function
+
+Public Sub RemoveFolderStatistics(ByVal stats As Object, ByVal folderKeyValue As String)
+    Dim removals As New Collection, key As Variant, value As Variant
+    For Each key In stats.Keys
+        If Right$(CStr(key), Len(folderKeyValue) + 1) = vbTab & folderKeyValue Then removals.Add CStr(key)
+    Next
+    For Each value In removals: stats.Remove CStr(value): Next
+End Sub
+
+Private Sub ScanOneFolder(ByVal folder As Object, ByVal stats As Object, ByVal destinationKey As String, ByVal sinceAt As Date)
+    Dim table As Object, row As Object, mail As clsMailRecord
+    Set table = folder.GetTable("[ReceivedTime] >= '" & Format$(sinceAt, "ddddd h:nn AMPM") & "' AND [MessageClass] = 'IPM.Note'")
+    table.Columns.RemoveAll: AddColumns table
+    Do While Not table.EndOfTable
+        Set row = table.GetNextRow: Set mail = MailFromRow(row, folder.StoreID)
+        AddMailFeatures stats, mail, destinationKey, RecencyWeight(mail.ReceivedTime, Now)
+    Loop
+End Sub
 
 Public Function MoveMail(ByVal mail As clsMailRecord, ByVal destinationKey As String) As Boolean
     Dim item As Object, destination As Object

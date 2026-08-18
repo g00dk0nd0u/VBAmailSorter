@@ -64,3 +64,18 @@ Public Function SubjectTokens(ByVal value As String) As Collection
     Next
     Set SubjectTokens = result
 End Function
+
+Public Function RecipientTokens(ByVal value As String) As Collection
+    Dim result As New Collection, seen As Object, parts() As String
+    Dim i As Long, recipient As String
+    Set seen = CreateObject("Scripting.Dictionary")
+    parts = Split(value, ";")
+    For i = LBound(parts) To UBound(parts)
+        recipient = NormalizeAddress(parts(i))
+        If Len(recipient) > 0 And Not seen.Exists(recipient) Then
+            seen.Add recipient, True
+            result.Add recipient
+        End If
+    Next
+    Set RecipientTokens = result
+End Function

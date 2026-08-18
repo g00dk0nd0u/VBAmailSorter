@@ -8,13 +8,19 @@ Public Sub RunAllMailSorterTests()
     mPassed = 0: mFailed = 0
     TestNormalization
     TestTokenization
+    TestMailFolderItemType
+    TestRecipientFeatures
     TestAggregation
+    TestFeatureIndex
     TestScoring
     TestCandidates
     TestGroupingAndNoCandidate
+    TestUICompactionModel
     TestFolderCollision
     TestFeedbackSemantics
+    TestAffectedFolderReconciliation
     TestMalformedDatastore
+    TestSafeModelPair
     TestStaleness
     Debug.Print "MailSorter tests: " & mPassed & " PASS, " & mFailed & " FAIL"
     If mFailed > 0 Then Err.Raise vbObjectError + 700, , CStr(mFailed) & " MailSorter test(s) failed"
@@ -32,6 +38,27 @@ Private Sub TestTokenization()
     AssertEqual "token normalized", "project", CStr(c(1))
 End Sub
 
+Private Sub TestMailFolderItemType()
+    AssertTrue "OlItemType mail folder accepted", IsMailItemType(0)
+    AssertTrue "OlObjectClass olMail rejected", Not IsMailItemType(43)
+End Sub
+
+Private Sub TestRecipientFeatures()
+    Dim recipients As Collection, stats As Object, folders As Object, index As Object
+    Dim trainingMail As clsMailRecord, unknownMail As clsMailRecord, prediction As clsPrediction
+    Set recipients = RecipientTokens("Alice <alice@example.com>; Bob <bob@example.com>")
+    AssertTrue "individual recipients", recipients.Count = 2
+    AssertEqual "first recipient", "alice@example.com", CStr(recipients(1))
+    Set stats = CreateObject("Scripting.Dictionary"): Set folders = CreateObject("Scripting.Dictionary")
+    Set trainingMail = SampleMail(): trainingMail.ToText = "shared@example.com"
+    AddMailFeatures stats, trainingMail, "store|team", 8#: folders("store|team") = "\Store\Team"
+    Set index = BuildFeatureIndex(stats, folders)
+    Set unknownMail = SampleMail(): unknownMail.SenderAddress = "unknown@example.net"
+    unknownMail.Subject = "unrelated": unknownMail.ConversationTopic = "unrelated": unknownMail.ToText = "shared@example.com"
+    Set prediction = PredictMail(unknownMail, index)
+    AssertTrue "recipient-only prediction", prediction.Count = 1 And prediction.FirstKey = "store|team"
+End Sub
+
 Private Sub TestAggregation()
     Dim d As Object, m As clsMailRecord
     Set d = CreateObject("Scripting.Dictionary"): Set m = SampleMail()
@@ -39,6 +66,17 @@ Private Sub TestAggregation()
     AssertTrue "features aggregated", d.Count >= 5
     AddMailFeatures d, m, "store|folder", 0.25
     AssertNear "counts aggregate", 1#, CDbl(d("sender" & vbTab & "alice@example.com" & vbTab & "store|folder")), 0.0001
+End Sub
+
+Private Sub TestFeatureIndex()
+    Dim stats As Object, folders As Object, index As Object
+    Set stats = CreateObject("Scripting.Dictionary"): Set folders = CreateObject("Scripting.Dictionary")
+    folders("S|A") = "A": folders("S|B") = "B"
+    stats("sender" & vbTab & "a@example.com" & vbTab & "S|A") = 3#
+    stats("sender" & vbTab & "other@example.com" & vbTab & "S|B") = 4#
+    Set index = BuildFeatureIndex(stats, folders)
+    AssertTrue "inverted index keys", index.Count = 2
+    AssertTrue "feature lookup is destination-only", index("sender" & vbTab & "a@example.com").Count = 1
 End Sub
 
 Private Sub TestScoring()
@@ -66,8 +104,26 @@ Private Sub TestGroupingAndNoCandidate()
     AssertTrue "no-candidate section", groups.Exists("__NO_CANDIDATE__")
 End Sub
 
+Private Sub TestUICompactionModel()
+    Dim mails As New Collection, visible As Object, first As clsMailRecord, second As clsMailRecord
+    Set visible = CreateObject("Scripting.Dictionary")
+    Set first = SampleMail(): first.EntryID = "ui1": first.GroupKey = "A": mails.Add first: visible("ui1") = True
+    Set second = SampleMail(): second.EntryID = "ui2": second.GroupKey = "B": mails.Add second: visible("ui2") = True
+    AssertTrue "two visible groups", CountVisiblePredictionGroups(mails, visible) = 2
+    visible("ui1") = False
+    AssertTrue "empty group removed after action", CountVisiblePredictionGroups(mails, visible) = 1
+End Sub
+
 Private Sub TestFolderCollision()
+    Dim folders As Object, labels As Object
+    Set folders = CreateObject("Scripting.Dictionary")
+    folders("S|1") = "\Store\Parent-A\Archive": folders("S|2") = "\Store\Parent-B\Archive"
+    Set labels = BuildFolderLabels(folders)
     AssertTrue "folder identity collision safe", FolderKey("S", "1") <> FolderKey("S", "2")
+    AssertTrue "minimum parent context", InStr(labels("S|1"), "Parent-A") > 0 And InStr(labels("S|2"), "Parent-B") > 0
+    folders("T|3") = "\Store\Parent-A\Archive"
+    Set labels = BuildFolderLabels(folders)
+    AssertTrue "identical paths remain distinct", labels("S|1") <> labels("T|3")
 End Sub
 
 Private Sub TestFeedbackSemantics()
@@ -77,9 +133,25 @@ Private Sub TestFeedbackSemantics()
     AssertTrue "REJECT has no invented positive", Len(vbNullString) = 0
 End Sub
 
+Private Sub TestAffectedFolderReconciliation()
+    Dim stats As Object
+    Set stats = CreateObject("Scripting.Dictionary")
+    stats("sender" & vbTab & "a" & vbTab & "S|A") = 1#
+    stats("sender" & vbTab & "b" & vbTab & "S|B") = 1#
+    RemoveFolderStatistics stats, "S|A"
+    AssertTrue "only affected folder removed before rescan", stats.Count = 1 And stats.Exists("sender" & vbTab & "b" & vbTab & "S|B")
+End Sub
+
 Private Sub TestMalformedDatastore()
     AssertTrue "malformed datastore rejected", Not IsValidModelRecord("bad" & vbTab & "record")
     AssertTrue "negative count rejected", Not IsValidModelRecord("sender" & vbTab & "x" & vbTab & "s|f" & vbTab & "-1")
+End Sub
+
+Private Sub TestSafeModelPair()
+    AssertTrue "complete pair is recoverable", HasCompleteModelPair(True, True)
+    AssertTrue "partial pair is not recoverable", Not HasCompleteModelPair(True, False)
+    AssertTrue "matching generation pair", PairIdsMatch("generation-1", "generation-1")
+    AssertTrue "interrupted mixed pair rejected", Not PairIdsMatch("generation-2", "generation-1")
 End Sub
 
 Private Sub TestStaleness()
