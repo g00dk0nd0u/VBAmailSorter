@@ -14,6 +14,8 @@ Public Sub RunAllMailSorterTests()
     TestRecipientFeatures
     TestAggregation
     TestFeatureIndex
+    TestPriorRequiresMeaningfulEvidence
+    TestBoundedSubjectEvidence
     TestScoring
     TestCandidates
     TestAmbiguousConfidence
@@ -102,6 +104,45 @@ Private Sub TestFeatureIndex()
     Set index = BuildFeatureIndex(stats, folders)
     AssertTrue "inverted index keys", index.Count = 2
     AssertTrue "feature lookup is destination-only", index("sender" & vbTab & "a@example.com").Count = 1
+End Sub
+
+Private Sub TestPriorRequiresMeaningfulEvidence()
+    Dim stats As Object, folders As Object, index As Object, mail As clsMailRecord, prediction As clsPrediction
+    Set stats = CreateObject("Scripting.Dictionary"): Set folders = CreateObject("Scripting.Dictionary")
+    folders("S|Frequent") = "Frequent": folders("S|Other") = "Other"
+    stats("prior" & vbTab & "*" & vbTab & "S|Frequent") = 100#
+    stats("prior" & vbTab & "*" & vbTab & "S|Other") = 5#
+    Set index = BuildFeatureIndex(stats, folders): Set mail = EmptyMail()
+    Set prediction = PredictMail(mail, index)
+    AssertTrue "prior-only evidence has no candidate", prediction.Count = 0
+    mail.SenderAddress = "known@example.com"
+    stats("sender" & vbTab & "known@example.com" & vbTab & "S|Frequent") = 5#
+    Set index = BuildFeatureIndex(stats, folders): Set prediction = PredictMail(mail, index)
+    AssertTrue "prior plus sender allows candidate", prediction.Count = 1 And prediction.FirstKey = "S|Frequent"
+    mail.SenderAddress = "unrelated@example.net": mail.Subject = "unrelated subject"
+    Set prediction = PredictMail(mail, index)
+    AssertTrue "unrelated mail ignores frequent-folder prior", prediction.Count = 0
+End Sub
+
+Private Sub TestBoundedSubjectEvidence()
+    Dim stats As Object, folders As Object, index As Object
+    Dim trainingMail As clsMailRecord, incomingMail As clsMailRecord, prediction As clsPrediction, i As Long
+    Set stats = CreateObject("Scripting.Dictionary"): Set folders = CreateObject("Scripting.Dictionary")
+    folders("S|Japanese") = "Japanese"
+    Set trainingMail = EmptyMail(): trainingMail.Subject = "防水納まり確認基礎躯体設備定例議事録"
+    AddMailFeatures stats, trainingMail, "S|Japanese", 1#
+    Set index = BuildFeatureIndex(stats, folders)
+    Set incomingMail = EmptyMail(): incomingMail.Subject = trainingMail.Subject
+    Set prediction = PredictMail(incomingMail, index)
+    AssertTrue "one Japanese history is not near-certain from n-grams", prediction.Count = 0
+    For i = 2 To 8: AddMailFeatures stats, trainingMail, "S|Japanese", 1#: Next
+    Set index = BuildFeatureIndex(stats, folders): Set prediction = PredictMail(incomingMail, index)
+    AssertTrue "independent Japanese histories increase confidence", prediction.Count = 1 And CDbl(prediction.Scores(1)) >= MS_MIN_CONFIDENCE
+    Set stats = CreateObject("Scripting.Dictionary")
+    trainingMail.Subject = "RFI-012": incomingMail.Subject = "RE: RFI-012"
+    For i = 1 To 4: AddMailFeatures stats, trainingMail, "S|Japanese", 1#: Next
+    Set index = BuildFeatureIndex(stats, folders): Set prediction = PredictMail(incomingMail, index)
+    AssertTrue "ASCII project-code evidence remains usable", prediction.Count = 1 And prediction.FirstKey = "S|Japanese"
 End Sub
 
 Private Sub TestScoring()
@@ -201,6 +242,12 @@ Private Sub TestStaleness()
     friday = #1/2/2026 6:00:00 PM#: monday = #1/5/2026 9:00:00 AM#
     AssertTrue "Friday 18 to Monday 09 is 63h", DateDiff("h", friday, monday) = 63 And Not ModelIsStale(friday, monday)
 End Sub
+
+Private Function EmptyMail() As clsMailRecord
+    Dim mail As New clsMailRecord
+    mail.EntryID = "empty": mail.StoreID = "store": mail.ReceivedTime = Now
+    Set EmptyMail = mail
+End Function
 
 Private Function SampleMail() As clsMailRecord
     Dim m As New clsMailRecord

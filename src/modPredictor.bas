@@ -90,21 +90,52 @@ Public Function PredictMail(ByVal mail As clsMailRecord, ByVal index As Object) 
     Dim raw As Object, support As Object, featureKey As Variant
     Dim destinations As Object, folderKey As Variant, feature As String
     Dim contribution As Double, weights As Object
+    Dim tokenTotals As Object, tokenMatches As Object, priorCounts As Object
     Set raw = CreateObject("Scripting.Dictionary"): Set support = CreateObject("Scripting.Dictionary")
-    Set weights = FeatureWeights()
+    Set tokenTotals = CreateObject("Scripting.Dictionary"): Set tokenMatches = CreateObject("Scripting.Dictionary")
+    Set priorCounts = CreateObject("Scripting.Dictionary"): Set weights = FeatureWeights()
     For Each featureKey In MailFeatureKeys(mail)
         If index.Exists(CStr(featureKey)) Then
             feature = Left$(CStr(featureKey), InStr(CStr(featureKey), vbTab) - 1)
             Set destinations = index(CStr(featureKey))
             For Each folderKey In destinations.Keys
-                contribution = CDbl(destinations(folderKey)) * CDbl(weights(feature))
-                AddNumber raw, CStr(folderKey), contribution
-                AddNumber support, CStr(folderKey), CDbl(destinations(folderKey))
+                If feature = "prior" Then
+                    priorCounts(CStr(folderKey)) = CDbl(destinations(folderKey))
+                ElseIf feature = "token" Then
+                    AddNumber tokenTotals, CStr(folderKey), CDbl(destinations(folderKey))
+                    AddNumber tokenMatches, CStr(folderKey), 1#
+                Else
+                    contribution = CDbl(destinations(folderKey)) * CDbl(weights(feature))
+                    AddNumber raw, CStr(folderKey), contribution
+                    AddNumber support, CStr(folderKey), CDbl(destinations(folderKey))
+                End If
             Next
         End If
     Next
+    AddNormalizedTokenEvidence raw, support, tokenTotals, tokenMatches, CDbl(weights("token"))
+    AddBoundedPriorBoost raw, priorCounts, CDbl(weights("prior"))
     Set PredictMail = RankCandidates(raw, support)
 End Function
+
+Private Sub AddNormalizedTokenEvidence(ByVal raw As Object, ByVal support As Object, ByVal totals As Object, ByVal matches As Object, ByVal tokenWeight As Double)
+    Dim folderKey As Variant, normalizedSupport As Double
+    For Each folderKey In totals.Keys
+        normalizedSupport = CDbl(totals(folderKey)) / CDbl(matches(folderKey))
+        AddNumber raw, CStr(folderKey), normalizedSupport * tokenWeight
+        AddNumber support, CStr(folderKey), normalizedSupport
+    Next
+End Sub
+
+Private Sub AddBoundedPriorBoost(ByVal raw As Object, ByVal priorCounts As Object, ByVal maximumBoost As Double)
+    Dim folderKey As Variant, maximum As Double
+    For Each folderKey In priorCounts.Keys
+        If CDbl(priorCounts(folderKey)) > maximum Then maximum = CDbl(priorCounts(folderKey))
+    Next
+    If maximum <= 0 Then Exit Sub
+    For Each folderKey In priorCounts.Keys
+        AddNumber raw, CStr(folderKey), (CDbl(priorCounts(folderKey)) / maximum) * maximumBoost
+    Next
+End Sub
 
 Private Function FeatureWeights() As Object
     Dim d As Object: Set d = CreateObject("Scripting.Dictionary")
@@ -121,15 +152,21 @@ Public Function RankCandidates(ByVal raw As Object, ByVal support As Object) As 
     Dim result As New clsPrediction, key As Variant, score As Double, maximum As Double
     Dim bestKey As String, secondKey As String, best As Double, second As Double
     For Each key In raw.Keys
-        If CDbl(raw(key)) > maximum Then maximum = CDbl(raw(key))
+        If support.Exists(CStr(key)) Then
+            If CDbl(support(key)) > 0 And CDbl(raw(key)) > maximum Then maximum = CDbl(raw(key))
+        End If
     Next
     If maximum <= 0 Then Set RankCandidates = result: Exit Function
     For Each key In raw.Keys
-        score = ((CDbl(raw(key)) + 0.25) / (maximum + 0.25)) * SupportShrink(CDbl(support(key)))
-        If score > best Then
-            second = best: secondKey = bestKey: best = score: bestKey = CStr(key)
-        ElseIf score > second Then
-            second = score: secondKey = CStr(key)
+        If support.Exists(CStr(key)) Then
+            If CDbl(support(key)) > 0 Then
+                score = ((CDbl(raw(key)) + 0.25) / (maximum + 0.25)) * SupportShrink(CDbl(support(key)))
+                If score > best Then
+                    second = best: secondKey = bestKey: best = score: bestKey = CStr(key)
+                ElseIf score > second Then
+                    second = score: secondKey = CStr(key)
+                End If
+            End If
         End If
     Next
     If best >= MS_MIN_CONFIDENCE Then result.AddCandidate bestKey, best
