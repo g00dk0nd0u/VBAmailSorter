@@ -1,17 +1,3 @@
-VERSION 5.00
-Begin VB.UserForm frmMailSorter
-   Caption         =   "Mail Sorter"
-   ClientHeight    =   6000
-   ClientLeft      =   120
-   ClientTop       =   465
-   ClientWidth     =   11280
-   StartUpPosition =   1  'CenterOwner
-End
-Attribute VB_Name = "frmMailSorter"
-Attribute VB_GlobalNameSpace = False
-Attribute VB_Creatable = False
-Attribute VB_PredeclaredId = True
-Attribute VB_Exposed = False
 Option Explicit
 
 Private mMails As Collection
@@ -91,12 +77,12 @@ Private Sub AddMailRow(ByVal mail As clsMailRecord)
     Set control = AddLabel(CompactText(mail.Subject, 52), 229, 310, False)
     control.ControlTipText = mail.Subject: names.Add control.Name
     If mail.Prediction.Count > 1 Then
-        Set control = AddActionButton(mail, "ALT", CStr(mFolderLabels(mail.Prediction.SecondKey)), 541, 76, &HE8E8E8)
+        Set control = AddActionButton(mail, MS_ACTION_ALT, CStr(mFolderLabels(mail.Prediction.SecondKey)), 541, 76, &HE8E8E8)
         control.ControlTipText = FolderDisplayPath(mail.Prediction.SecondKey, mFolders): names.Add control.Name
     End If
-    Set control = AddActionButton(mail, "REJECT", ChrW$(215), 620, 29, &HE8E8E8): names.Add control.Name
+    Set control = AddActionButton(mail, MS_ACTION_REJECT, ChrW$(215), 620, 29, &HE8E8E8): names.Add control.Name
     If mail.Prediction.Count > 0 Then
-        Set control = AddActionButton(mail, "CHECK", ChrW$(10003), 654, 38, &HC0FFC0): names.Add control.Name
+        Set control = AddActionButton(mail, MS_ACTION_CHECK, ChrW$(10003), 654, 38, &HC0FFC0): names.Add control.Name
     End If
     mControlsByMail(mail.EntryID) = JoinCollection(names, "|")
 End Sub
@@ -123,17 +109,24 @@ Private Function AddActionButton(ByVal mail As clsMailRecord, ByVal actionName A
 End Function
 
 Public Sub HandleRowAction(ByVal mail As clsMailRecord, ByVal actionName As String)
-    Dim positive As String, negatives As String, moved As Boolean
+    Dim positive As String, negatives As String, moveSucceeded As Boolean, feedbackSaved As Boolean
     Select Case actionName
-        Case "CHECK": positive = mail.Prediction.FirstKey: moved = MoveMail(mail, positive)
-        Case "ALT": positive = mail.Prediction.SecondKey: negatives = mail.Prediction.FirstKey: moved = MoveMail(mail, positive)
-        Case "REJECT"
+        Case MS_ACTION_CHECK: positive = mail.Prediction.FirstKey: moveSucceeded = MoveMail(mail, positive)
+        Case MS_ACTION_ALT: positive = mail.Prediction.SecondKey: negatives = mail.Prediction.FirstKey: moveSucceeded = MoveMail(mail, positive)
+        Case MS_ACTION_REJECT
             negatives = mail.Prediction.FirstKey
             If mail.Prediction.Count > 1 Then negatives = negatives & ";" & mail.Prediction.SecondKey
-            moved = True
+            moveSucceeded = True
+        Case Else
+            MsgBox "The requested action is not recognized.", vbExclamation, MS_APP_NAME
+            Exit Sub
     End Select
-    If Not moved Then MsgBox "The message could not be moved.", vbExclamation, MS_APP_NAME: Exit Sub
+    If Not moveSucceeded Then MsgBox "The message could not be moved.", vbExclamation, MS_APP_NAME: Exit Sub
+    On Error Resume Next
     AppendFeedback actionName, mail, positive, negatives
+    feedbackSaved = (Err.Number = 0)
+    Err.Clear
+    On Error GoTo 0
     If Len(positive) > 0 Then
         AddMailFeatures mStats, mail, positive, 1#
         mAffected(positive) = True: mDestinations(positive) = True
@@ -141,6 +134,7 @@ Public Sub HandleRowAction(ByVal mail As clsMailRecord, ByVal actionName As Stri
     ApplyNegativeFeedback mail, negatives
     HideMail mail
     ReflowVisibleRows
+    If Not feedbackSaved Then MsgBox "Mail was moved, but learning data could not be saved.", vbExclamation, MS_APP_NAME
 End Sub
 
 Private Sub ApplyNegativeFeedback(ByVal mail As clsMailRecord, ByVal negativeKeys As String)
@@ -157,7 +151,7 @@ Public Sub HandleGroupAction(ByVal groupKey As String)
     For Each mail In mMails
         If mail.GroupKey = groupKey And MailIsVisible(mail) Then pending.Add mail
     Next
-    For Each value In pending: Set mail = value: HandleRowAction mail, "CHECK": Next
+    For Each value In pending: Set mail = value: HandleRowAction mail, MS_ACTION_CHECK: Next
 End Sub
 
 Private Sub HideMail(ByVal mail As clsMailRecord)
@@ -224,7 +218,15 @@ Public Sub ApplyLightweightUpdates()
     If mDestinations.Count > 0 Then
         If ReconcileAffectedFolders(mStats, mDestinations, reconciled) Then Set mStats = reconciled
     End If
-    If mAffected.Count > 0 Then SafeWriteModel mStats, mFolders, False
+    If mAffected.Count > 0 Then
+        On Error Resume Next
+        SafeWriteModel mStats, mFolders, False
+        If Err.Number <> 0 Then
+            Err.Clear
+            MsgBox "Mail was moved, but learning data could not be saved.", vbExclamation, MS_APP_NAME
+        End If
+        On Error GoTo 0
+    End If
 End Sub
 
 Private Function DisplaySender(ByVal mail As clsMailRecord) As String

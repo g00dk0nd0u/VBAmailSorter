@@ -8,7 +8,7 @@
 
 1. `RunMailSorter` が `Application.ActiveExplorer.CurrentFolder` を取得する。
 2. `modDataStore` が `state.tsv` の実更新時刻を調べる。72 時間以上なら再構築し、未満なら保存済み集計を読む。
-3. 再構築時、`modOutlookReader` は同一 Store のメールフォルダーを再帰探索する。元フォルダーと Deleted/Junk/Drafts/Sent/Outbox、非メールフォルダーを除外し、30 日の `Table`/`Restrict` メタデータだけを集計する。一時ファイルを検証し、直前の有効なファイル対をバックアップした後で本ファイルと置換する。中断で本ファイル対が壊れた場合は次回読込時にバックアップを復元する。
+3. 再構築時、`modOutlookReader` は同一 Store のメールフォルダーを再帰探索する。元フォルダーと Deleted/Junk/Drafts/Sent/Outbox、非メールフォルダーを除外し、30 日の `Table`/`Restrict` メタデータだけを集計する。子フォルダー列挙のアクセス不能はカウントしてログし、予期しない走査失敗とともに広域更新を失敗扱いにするため、部分モデルを保存しない。一時ファイルを検証し、直前の有効なファイル対をバックアップした後で本ファイルと置換する。
 4. 元フォルダーの `Table` を `ReceivedTime` 降順にして先頭 50 件だけを `clsMailRecord` にする。移動が決まるまで MailItem を生成しない。
 5. `modPredictor` が特徴＋値から移動先統計を引く転置インデックスを一度構築し、全 50 件を実メールの特徴だけで予測して第一候補キーでグループ化する。グループ内は第一候補の内部信頼度が高い順に並べるが、値自体は表示しない。
 6. `frmMailSorter` が標準コントロールを動的に生成する。WithEvents ハンドラーは Collection に保持される。
@@ -17,8 +17,8 @@
 
 ## 保存形式
 
-- `model.tsv`: `feature`, `value`, `StoreID|FolderEntryID`, `weighted-count`。生メール履歴ではなく小さな事前集計。
-- `folders.tsv`: StoreID、Folder EntryID、表示用フルパス。
+- `model.tsv`: `#pair`、`#schema`、`#records` メタデータの後に `feature`, `value`, `StoreID|FolderEntryID`, `weighted-count`。生メール履歴ではなく小さな事前集計。
+- `folders.tsv`: 同じPair ID/schema/record countメタデータの後に StoreID、Folder EntryID、表示用フルパス。読み込み時に全モデルfolder keyがこの表に存在することを検証する。
 - `feedback.tsv`: 時刻、CHECK/ALT/REJECT、メール EntryID、正例、負例。操作ごとに append。
 - `state.tsv`: 最後に広域モデル更新が成功した時刻。
 
@@ -32,4 +32,4 @@ CHECK は第一候補の正例、ALT は第一候補の負例と第二候補の�
 
 ## 障害安全性
 
-広域モデルは一時ファイルからの置換なので、走査失敗時に既存モデルを置換しない。個別操作は「移動成功後にフィードバック追記、画面から除去」の順である。フォームを閉じても未操作行には副作用がない。移動後にローカルディスク書き込みが失敗する稀なケースでは移動自体は Outlook 側で完了するため、エラーを利用者へ通知できる運用上の余地が残る。
+広域モデルは一時ファイルからの置換なので、走査失敗時に既存モデルを置換しない。個別操作ではOutlookの移動結果、feedback追記結果、モデル保存結果を別々に扱う。移動が成功した行は保存失敗時も画面から除去し、影響folderをメモリ上に保持して再調整を試み、「Mail was moved, but learning data could not be saved.」を表示する。フォームを閉じても未操作行には副作用がない。

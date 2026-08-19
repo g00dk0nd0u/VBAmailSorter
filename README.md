@@ -8,7 +8,7 @@ Outlook Classic for Windows 内で動く、ローカル完結のメール振り�
 
 1. リポジトリを clone する。
 2. Outlook Classic を開き、`Alt+F11` を押す。
-3. VBE の **File > Import File...** で次の順にインポートする。
+3. VBE の **File > Import File...** で次の標準モジュールとクラスを順にインポートする。
    1. `src/modConstants.bas`
    2. `src/modTextNormalize.bas`
    3. `src/modFolderResolver.bas`
@@ -20,11 +20,12 @@ Outlook Classic for Windows 内で動く、ローカル完結のメール振り�
    9. `src/clsPrediction.cls`
    10. `src/clsRowActionHandler.cls`
    11. `src/clsGroupActionHandler.cls`
-   12. `src/frmMailSorter.frm`
-4. Outlook で振り分け元フォルダーを表示する。
-5. `Alt+F8` から `RunMailSorter` を実行する。
+4. `src/frmMailSorter_Code.txt` のコードを、Outlook VBEで新規作成したUserFormへ貼り付ける。フォーム名は `frmMailSorter` とする。
+5. そのUserFormを **File > Export File...** で `frmMailSorter.frm` としてエクスポートし、生成された同名の `.frx` とともに保管する。
+6. Outlook で振り分け元フォルダーを表示する。
+7. `Alt+F8` から `RunMailSorter` を実行する。
 
-UserForm やコントロールを手作業で作る必要はありません。マクロが無効な環境では、組織のポリシーに従って VBA を許可してください。
+重要: このリポジトリには、Outlook Classic VBEで生成された本物のUserForm `.frm/.frx` は含まれていません。以前のhandcrafted `.frm` はVBEインポート非互換のため配布対象から削除しました。上記のUserForm作成・エクスポートは一度だけ実際のOutlook Classic VBEで行ってください。CodexはUserFormのImport、`Debug > Compile`、UI実行を検証していません。マクロが無効な環境では、組織のポリシーに従って VBA を許可してください。
 
 ## 動作
 
@@ -42,3 +43,7 @@ UserForm やコントロールを手作業で作る必要はありません。�
 ## セルフテスト
 
 `tests/modSelfTests.bas` を最後にインポートし、`RunAllMailSorterTests` を実行します。結果は VBE の Immediate Window (`Ctrl+G`) に `PASS` / `FAIL` で出力されます。
+
+## 検証範囲
+
+Codexで静的に確認できる範囲は、VBAソースの変更、自己テストの追加、TSVモデル検証、走査失敗の伝播、正規化、アクション処理です。実際のOutlook Classic VBEでのUserForm Import、`.frx`生成、`Debug > Compile VBAProject`、`RunMailSorter`のUI/移動動作は未検証であり、導入後に確認が必要です。

@@ -22,6 +22,7 @@ Public Function ReadModel(ByRef stats As Object, ByRef folders As Object) As Boo
     Set stats = CreateObject("Scripting.Dictionary"): Set folders = CreateObject("Scripting.Dictionary")
     If ReadStatsFile(DataPath("model.tsv"), stats) And ReadFoldersFile(DataPath("folders.tsv"), folders) Then
         If Not PairFilesMatch(DataPath("model.tsv"), DataPath("folders.tsv")) Then GoTo TryBackup
+        If Not ValidateModelData(stats, folders) Then GoTo TryBackup
         ReadModel = True
         Exit Function
     End If
@@ -29,6 +30,7 @@ TryBackup:
     stats.RemoveAll: folders.RemoveAll
     If ReadStatsFile(DataPath("model.bak"), stats) And ReadFoldersFile(DataPath("folders.bak"), folders) Then
         If Not PairFilesMatch(DataPath("model.bak"), DataPath("folders.bak")) Then Exit Function
+        If Not ValidateModelData(stats, folders) Then Exit Function
         Set fso = CreateObject("Scripting.FileSystemObject")
         fso.CopyFile DataPath("model.bak"), DataPath("model.tsv"), True
         fso.CopyFile DataPath("folders.bak"), DataPath("folders.tsv"), True
@@ -47,18 +49,29 @@ End Function
 
 Private Function ReadStatsFile(ByVal path As String, ByVal stats As Object) As Boolean
     Dim stream As Object, line As String, p() As String
+    Dim schema As Long, records As Long, actualRecords As Long, hasSchema As Boolean, hasRecords As Boolean
     On Error GoTo BadFile
     If Len(Dir$(path)) = 0 Then Exit Function
     Set stream = CreateObject("Scripting.FileSystemObject").OpenTextFile(path, 1, False, -1)
     Do While Not stream.AtEndOfStream
         line = stream.ReadLine
-        If Len(line) > 0 And Left$(line, 1) <> "#" Then
+        If Left$(line, 7) = "#schema" Then
+            p = Split(line, vbTab): If UBound(p) <> 1 Or Not IsNumeric(p(1)) Then GoTo BadFile
+            schema = CLng(p(1)): hasSchema = True
+        ElseIf Left$(line, 8) = "#records" Then
+            p = Split(line, vbTab): If UBound(p) <> 1 Or Not IsNumeric(p(1)) Then GoTo BadFile
+            records = CLng(p(1)): hasRecords = True
+        ElseIf Len(line) > 0 And Left$(line, 1) <> "#" Then
             If Not IsValidModelRecord(line) Then GoTo BadFile
             p = Split(line, vbTab)
             stats(p(0) & vbTab & p(1) & vbTab & p(2)) = CDbl(p(3))
+            actualRecords = actualRecords + 1
         End If
     Loop
-    stream.Close: ReadStatsFile = True: Exit Function
+    stream.Close
+    ReadStatsFile = hasSchema And hasRecords And IsValidModelMetadata(schema, records, actualRecords, stats.Count)
+    If Not ReadStatsFile Then stats.RemoveAll
+    Exit Function
 BadFile:
     On Error Resume Next: stream.Close
     stats.RemoveAll
@@ -66,24 +79,49 @@ End Function
 
 Private Function ReadFoldersFile(ByVal path As String, ByVal folders As Object) As Boolean
     Dim stream As Object, line As String, p() As String
+    Dim schema As Long, records As Long, actualRecords As Long, hasSchema As Boolean, hasRecords As Boolean
     On Error GoTo BadFile
     If Len(Dir$(path)) = 0 Then Exit Function
     Set stream = CreateObject("Scripting.FileSystemObject").OpenTextFile(path, 1, False, -1)
     Do While Not stream.AtEndOfStream
         line = stream.ReadLine
-        If Len(line) > 0 And Left$(line, 1) <> "#" Then
+        If Left$(line, 7) = "#schema" Then
+            p = Split(line, vbTab): If UBound(p) <> 1 Or Not IsNumeric(p(1)) Then GoTo BadFile
+            schema = CLng(p(1)): hasSchema = True
+        ElseIf Left$(line, 8) = "#records" Then
+            p = Split(line, vbTab): If UBound(p) <> 1 Or Not IsNumeric(p(1)) Then GoTo BadFile
+            records = CLng(p(1)): hasRecords = True
+        ElseIf Len(line) > 0 And Left$(line, 1) <> "#" Then
             p = Split(line, vbTab): If UBound(p) <> 2 Then GoTo BadFile
+            If Len(p(0)) = 0 Or Len(p(1)) = 0 Or Len(p(2)) = 0 Then GoTo BadFile
             folders(FolderKey(p(0), p(1))) = p(2)
+            actualRecords = actualRecords + 1
         End If
     Loop
-    stream.Close: ReadFoldersFile = True: Exit Function
+    stream.Close
+    ReadFoldersFile = hasSchema And hasRecords And IsValidModelMetadata(schema, records, actualRecords, folders.Count)
+    If Not ReadFoldersFile Then folders.RemoveAll
+    Exit Function
 BadFile:
     On Error Resume Next: stream.Close
     folders.RemoveAll
 End Function
 
 Public Function PairIdsMatch(ByVal modelPairID As String, ByVal folderPairID As String) As Boolean
-    PairIdsMatch = (modelPairID = folderPairID)
+    PairIdsMatch = (Len(modelPairID) > 0 And Len(folderPairID) > 0 And modelPairID = folderPairID)
+End Function
+
+Public Function ValidateModelData(ByVal stats As Object, ByVal folders As Object) As Boolean
+    Dim key As Variant, parts() As String
+    For Each key In stats.Keys
+        parts = Split(CStr(key), vbTab)
+        If UBound(parts) <> 2 Or Len(parts(2)) = 0 Or Not folders.Exists(parts(2)) Then Exit Function
+    Next
+    ValidateModelData = True
+End Function
+
+Public Function IsValidModelMetadata(ByVal schema As Long, ByVal expectedRecords As Long, ByVal actualRecords As Long, ByVal uniqueRecords As Long) As Boolean
+    IsValidModelMetadata = (schema = MS_MODEL_SCHEMA And expectedRecords >= 0 And expectedRecords = actualRecords And actualRecords = uniqueRecords)
 End Function
 
 Private Function PairFilesMatch(ByVal modelPath As String, ByVal folderPath As String) As Boolean
@@ -113,6 +151,7 @@ Public Sub SafeWriteModel(ByVal stats As Object, ByVal folders As Object, Option
     If Not ReadStatsFile(DataPath("model.tmp"), checkedStats) Then Err.Raise vbObjectError + 210, , "Temporary model validation failed"
     If Not ReadFoldersFile(DataPath("folders.tmp"), checkedFolders) Then Err.Raise vbObjectError + 211, , "Temporary folder validation failed"
     If Not PairFilesMatch(DataPath("model.tmp"), DataPath("folders.tmp")) Then Err.Raise vbObjectError + 213, , "Temporary model pair mismatch"
+    If Not ValidateModelData(checkedStats, checkedFolders) Then Err.Raise vbObjectError + 214, , "Temporary model folder validation failed"
     BackupCurrentModel
     On Error GoTo RollBack
     ReplaceFile DataPath("model.tmp"), DataPath("model.tsv")
@@ -158,6 +197,8 @@ Private Sub WriteStats(ByVal path As String, ByVal stats As Object, ByVal pairID
     Dim stream As Object, key As Variant, p() As String
     Set stream = CreateObject("Scripting.FileSystemObject").CreateTextFile(path, True, True)
     stream.WriteLine "#pair" & vbTab & pairID
+    stream.WriteLine "#schema" & vbTab & CStr(MS_MODEL_SCHEMA)
+    stream.WriteLine "#records" & vbTab & CStr(stats.Count)
     stream.WriteLine "#feature" & vbTab & "value" & vbTab & "folder-key" & vbTab & "weighted-count"
     For Each key In stats.Keys
         p = Split(CStr(key), vbTab)
@@ -170,6 +211,8 @@ Private Sub WriteFolders(ByVal path As String, ByVal folders As Object, ByVal pa
     Dim stream As Object, key As Variant, sid As String, eid As String
     Set stream = CreateObject("Scripting.FileSystemObject").CreateTextFile(path, True, True)
     stream.WriteLine "#pair" & vbTab & pairID
+    stream.WriteLine "#schema" & vbTab & CStr(MS_MODEL_SCHEMA)
+    stream.WriteLine "#records" & vbTab & CStr(folders.Count)
     For Each key In folders.Keys
         SplitFolderKey CStr(key), sid, eid
         stream.WriteLine sid & vbTab & eid & vbTab & SanitizeField(CStr(folders(key)))

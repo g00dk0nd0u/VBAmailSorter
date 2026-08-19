@@ -25,6 +25,7 @@ Public Sub RunAllMailSorterTests()
     TestFeedbackSemantics
     TestAffectedFolderReconciliation
     TestMalformedDatastore
+    TestModelFolderValidation
     TestSafeModelPair
     TestStaleness
     Debug.Print "MailSorter tests: " & mPassed & " PASS, " & mFailed & " FAIL"
@@ -47,6 +48,8 @@ Private Sub TestJapaneseNormalization()
     AssertEqual "Japanese subject survives", "設備定例 議事録 project-a", NormalizeSubject("RE: 設備定例 議事録 Project-A")
     AssertEqual "Japanese contiguous subject survives", "防水納まり確認", NormalizeSubject("防水納まり確認")
     AssertEqual "mixed project code survives", "pj123_基礎躯体図", NormalizeSubject("PJ123_基礎躯体図")
+    AssertEqual "full-width mixed subject normalizes", "pj123 abc 123 基礎", NormalizeSubject("ＰＪ１２３ ＡＢＣ １２３ 基礎")
+    AssertEqual "mixed Japanese half-width subject", "pj123 ｶﾀｶﾅ かな", NormalizeSubject("ＰＪ１２３ ｶﾀｶﾅ かな")
     AssertEqual "Japanese punctuation becomes spaces", "設備 定例 議事録", NormalizeSubject("設備【定例】：議事録")
     AssertEqual "ConversationTopic normalization preserves Japanese", "防水納まり確認", NormalizeSubject("RE: 防水納まり確認")
 End Sub
@@ -226,6 +229,20 @@ End Sub
 Private Sub TestMalformedDatastore()
     AssertTrue "malformed datastore rejected", Not IsValidModelRecord("bad" & vbTab & "record")
     AssertTrue "negative count rejected", Not IsValidModelRecord("sender" & vbTab & "x" & vbTab & "s|f" & vbTab & "-1")
+    AssertTrue "empty pair rejected", Not PairIdsMatch(vbNullString, vbNullString)
+    AssertTrue "missing pair side rejected", Not PairIdsMatch("generation-1", vbNullString)
+    AssertTrue "declared zero-record model accepted", IsValidModelMetadata(MS_MODEL_SCHEMA, 0, 0, 0)
+    AssertTrue "header-only legacy model rejected", Not IsValidModelMetadata(0, 0, 0, 0)
+    AssertTrue "incomplete record metadata rejected", Not IsValidModelMetadata(MS_MODEL_SCHEMA, 1, 0, 0)
+End Sub
+
+Private Sub TestModelFolderValidation()
+    Dim stats As Object, folders As Object
+    Set stats = CreateObject("Scripting.Dictionary"): Set folders = CreateObject("Scripting.Dictionary")
+    stats("sender" & vbTab & "a" & vbTab & "S|known") = 1#: folders("S|known") = "Known"
+    AssertTrue "model folder key exists", ValidateModelData(stats, folders)
+    stats("sender" & vbTab & "b" & vbTab & "S|missing") = 1#
+    AssertTrue "unknown model folder key rejected", Not ValidateModelData(stats, folders)
 End Sub
 
 Private Sub TestSafeModelPair()
@@ -233,6 +250,7 @@ Private Sub TestSafeModelPair()
     AssertTrue "partial pair is not recoverable", Not HasCompleteModelPair(True, False)
     AssertTrue "matching generation pair", PairIdsMatch("generation-1", "generation-1")
     AssertTrue "interrupted mixed pair rejected", Not PairIdsMatch("generation-2", "generation-1")
+    AssertTrue "action constants remain shared", MS_ACTION_CHECK = "CHECK" And MS_ACTION_ALT = "ALT" And MS_ACTION_REJECT = "REJECT"
 End Sub
 
 Private Sub TestStaleness()

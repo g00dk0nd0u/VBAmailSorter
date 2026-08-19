@@ -1,6 +1,9 @@
 Attribute VB_Name = "modOutlookReader"
 Option Explicit
 
+Public LastScanInaccessibleCount As Long
+Public LastScanError As String
+
 Public Function ReadLatestMailMetadata(ByVal sourceFolder As Object) As Collection
     Dim result As New Collection, table As Object, row As Object, m As clsMailRecord
     Set table = sourceFolder.GetTable("[MessageClass] = 'IPM.Note'")
@@ -37,16 +40,20 @@ End Function
 
 Public Function BuildModel(ByVal sourceFolder As Object, ByRef stats As Object, ByRef folders As Object) As Boolean
     Set stats = CreateObject("Scripting.Dictionary"): Set folders = CreateObject("Scripting.Dictionary")
+    LastScanInaccessibleCount = 0: LastScanError = vbNullString
     On Error GoTo Failed
-    ScanFolderTree sourceFolder.Store.GetRootFolder, sourceFolder, stats, folders, Now - MS_TRAINING_DAYS
+    If Not ScanFolderTree(sourceFolder.Store.GetRootFolder, sourceFolder, stats, folders, Now - MS_TRAINING_DAYS) Then GoTo Failed
     BuildModel = True
     Exit Function
 Failed:
+    If Len(LastScanError) = 0 Then LastScanError = Err.Description
+    Debug.Print "Mail Sorter scan failed: " & LastScanError & "; inaccessible folders=" & CStr(LastScanInaccessibleCount)
     Set stats = Nothing: Set folders = Nothing
 End Function
 
-Private Sub ScanFolderTree(ByVal folder As Object, ByVal source As Object, ByVal stats As Object, ByVal folders As Object, ByVal sinceAt As Date)
-    Dim child As Object, table As Object, row As Object, m As clsMailRecord, key As String
+Private Function ScanFolderTree(ByVal folder As Object, ByVal source As Object, ByVal stats As Object, ByVal folders As Object, ByVal sinceAt As Date) As Boolean
+    Dim child As Object, children As Object, table As Object, row As Object, m As clsMailRecord, key As String
+    On Error GoTo Failed
     If IsTrainableFolder(folder, source) Then
         key = FolderKey(folder.StoreID, folder.EntryID): folders(key) = folder.FolderPath
         Set table = folder.GetTable("[ReceivedTime] >= '" & Format$(sinceAt, "ddddd h:nn AMPM") & "' AND [MessageClass] = 'IPM.Note'")
@@ -57,9 +64,25 @@ Private Sub ScanFolderTree(ByVal folder As Object, ByVal source As Object, ByVal
         Loop
     End If
     On Error Resume Next
-    For Each child In folder.Folders: ScanFolderTree child, source, stats, folders, sinceAt: Next
-    On Error GoTo 0
-End Sub
+    Set children = folder.Folders
+    If Err.Number <> 0 Then
+        LastScanInaccessibleCount = LastScanInaccessibleCount + 1
+        LastScanError = "A folder could not be enumerated."
+        Debug.Print "Mail Sorter inaccessible folder: " & folder.EntryID
+        Err.Clear
+        Exit Function
+    End If
+    On Error GoTo Failed
+    If Not children Is Nothing Then
+        For Each child In children
+            If Not ScanFolderTree(child, source, stats, folders, sinceAt) Then Exit Function
+        Next
+    End If
+    ScanFolderTree = True
+    Exit Function
+Failed:
+    LastScanError = Err.Description
+End Function
 
 Private Function IsTrainableFolder(ByVal folder As Object, ByVal source As Object) As Boolean
     Dim excluded As Variant, x As Variant
