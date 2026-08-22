@@ -1,44 +1,36 @@
 # Outlook Mail Sorter (Classic VBA)
 
-Outlook Classic for Windows 内で動く、ローカル完結のメール振り分け支援ツールです。本文、HTML 本文、添付ファイル、Outlook ルールには触れません。実行時は VBA と標準 MSForms のみを使い、管理者権限、インストーラー、外部 DLL、手動の VBA 参照設定は不要です。**New Outlook では動作しません。**
+Outlook Classic for Windows の通常のメール一覧をレビュー画面として使う、ローカル完結の振り分け支援マクロです。本文、HTML 本文、添付ファイル、Outlook ルールには触れません。外部 DLL、実行ファイル、手動の参照設定は不要です。**New Outlook では動作しません。**
 
 ## 導入
 
-> `git clone` だけでは Outlook VBA にインストールされません。また `VbaProject.OTM` は配布していません。
+> `git clone` だけでは Outlook VBA にインストールされません。`VbaProject.OTM` は配布していません。
 
-1. リポジトリを clone する。
-2. Outlook Classic を開き、`Alt+F11` を押す。
-3. VBE の **File > Import File...** で次の順にインポートする。
-   1. `src/modConstants.bas`
-   2. `src/modTextNormalize.bas`
-   3. `src/modFolderResolver.bas`
-   4. `src/modDataStore.bas`
-   5. `src/modPredictor.bas`
-   6. `src/modOutlookReader.bas`
-   7. `src/modMailSorter.bas`
-   8. `src/clsMailRecord.cls`
-   9. `src/clsPrediction.cls`
-   10. `src/clsRowActionHandler.cls`
-   11. `src/clsGroupActionHandler.cls`
-   12. `src/frmMailSorter.frm`
-4. Outlook で振り分け元フォルダーを表示する。
-5. `Alt+F8` から `RunMailSorter` を実行する。
+1. Outlook Classic で `Alt+F11` を押す。
+2. VBE の **File > Import File...** から `src/` の `.bas` と `.cls` をインポートする（標準モジュールを先に、クラスを後にします）。
+3. テストを使う場合は `tests/modSelfTests.bas` もインポートする。
 
-UserForm やコントロールを手作業で作る必要はありません。マクロが無効な環境では、組織のポリシーに従って VBA を許可してください。
+UserForm のインポートや作成は不要です。必要なら `RunMailSorter` と `FinalizeMailSorter` を Outlook の Quick Access Toolbar に追加できます。
 
-## 動作
+## 使い方
 
-現在の Explorer フォルダーから受信日時の新しい順に最大 50 件のメタデータを読みます。初回は同一 Store 内の対象メールフォルダーを過去 30 日分走査します。モデル更新から 72 時間未満なら再走査せず即座に予測し、72 時間以上なら表示前に安全に再構築します（例: 金曜 18:00 から月曜 09:00 は 63 時間なので更新なし）。
+1. Outlook Classic で Inbox または処理対象の元フォルダーを開く。
+2. `RunMailSorter` を実行する。
+3. Outlook 一覧の **MailSorterDestination** 列を確認する。
+4. 予測が違うメールは、通常どおり正しい Outlook フォルダーへ手動で移動する。
+5. 元フォルダーに残したいメールは、通常の Outlook フォローアップフラグを「フラグあり」に設定する（完了済みフラグは KEEP になりません）。
+6. 予測が正しいメールは何もしない。
+7. レビュー終了後に `FinalizeMailSorter` を実行する。
+8. 元フォルダーに残る、現在のバッチの未フラグ・予測ありメールだけが自動移動される。
 
-データは `%LOCALAPPDATA%\OutlookMailSorter\` の Unicode 対応 TSV に保存されます。フォルダーは表示名ではなく StoreID と EntryID の組で識別します。
+候補がない場合は `(no candidate)` と表示されます。未フラグの候補なしメールが残っていると Finalize は移動開始前に全体を中止するため、手動移動するかフラグを付けてから再実行してください。レビュー開始後に届いた新着メールには現在のバッチ ID がないため触れません。手動移動済みメールも元フォルダーにないため触れません。フラグは変更・解除しません。
 
-- **グループのフォルダー名**: 残っている行を第一候補へ一括移動
-- **✓**: 第一候補へ直ちに移動
-- **Alt**: 第二候補へ直ちに移動
-- **×**: 移動せず、その行を除外
+## 予測と保存
 
-各操作は直ちに実行され、フィードバックも即時追記されます。処理済み行と空になったグループはその場で詰められ、終了後は移動先フォルダーだけを軽量再調整します。途中で右上の X を押しても完了済み操作は維持され、未操作メールはそのままです。スコアは比較用の信頼度であり確率として表示しません。
+学習対象は同一 Store の移動先フォルダーにある過去 30 日分のメールです。一方、レビュー対象は実行時に元フォルダーに存在する **すべての MailItem** であり、件数や30日には制限されません。会話トピック、送信者、To、件名（日本語 2/3-gram を含む）、CC、弱い移動先頻度を使い、頻度だけでは候補を出しません。
+
+予測は `MailSorterDestination` に表示し、実際の移動先は表示名ではなく `StoreID + EntryID` の `MailSorterFolderKey` で識別します。モデルと現在のレビュー状態は `%LOCALAPPDATA%\OutlookMailSorter\` に保存します。専用の **Mail Sorter Review** TableView は初回に現在の TableView をコピーして作るため、通常ビューを破壊しません。Outlook 標準のフラグ列はそのまま利用できます。
 
 ## セルフテスト
 
-`tests/modSelfTests.bas` を最後にインポートし、`RunAllMailSorterTests` を実行します。結果は VBE の Immediate Window (`Ctrl+G`) に `PASS` / `FAIL` で出力されます。
+`tests/modSelfTests.bas` をインポートして `RunAllMailSorterTests` を実行します。結果は VBE の Immediate Window (`Ctrl+G`) に `PASS` / `FAIL` で出力されます。Outlook の UserProperties、TableView、実移動は Outlook Classic 実機で確認してください。

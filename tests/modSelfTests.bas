@@ -19,10 +19,8 @@ Public Sub RunAllMailSorterTests()
     TestScoring
     TestCandidates
     TestAmbiguousConfidence
-    TestGroupingAndNoCandidate
-    TestUICompactionModel
+    TestFinalizeDecisions
     TestFolderCollision
-    TestFeedbackSemantics
     TestAffectedFolderReconciliation
     TestMalformedDatastore
     TestSafeModelPair
@@ -49,6 +47,9 @@ Private Sub TestJapaneseNormalization()
     AssertEqual "mixed project code survives", "pj123_基礎躯体図", NormalizeSubject("PJ123_基礎躯体図")
     AssertEqual "Japanese punctuation becomes spaces", "設備 定例 議事録", NormalizeSubject("設備【定例】：議事録")
     AssertEqual "ConversationTopic normalization preserves Japanese", "防水納まり確認", NormalizeSubject("RE: 防水納まり確認")
+    AssertEqual "full-width project code", "pj123", NormalizeSubject("ＰＪ１２３")
+    AssertEqual "full-width letters", "abc", NormalizeSubject("ＡＢＣ")
+    AssertEqual "full-width digits", "123", NormalizeSubject("１２３")
 End Sub
 
 Private Sub TestJapaneseTokenization()
@@ -157,8 +158,7 @@ Private Sub TestCandidates()
     Set p = RankCandidates(raw, support)
     AssertTrue "threshold and ordering", p.Count = 1 And p.FirstKey = "A"
     raw("B") = 85#: raw("C") = 1#: Set p = RankCandidates(raw, support)
-    AssertTrue "maximum two", p.Count <= 2
-    AssertTrue "descending candidates", CDbl(p.Scores(1)) >= CDbl(p.Scores(p.Count))
+    AssertTrue "one candidate only", p.Count = 1 And p.FirstKey = "A"
 End Sub
 
 Private Sub TestAmbiguousConfidence()
@@ -169,30 +169,19 @@ Private Sub TestAmbiguousConfidence()
     AssertTrue "weak ambiguous evidence has no recommendation", prediction.Count = 0
     support("A") = 3#: support("B") = 3#: raw("B") = 1#
     Set prediction = RankCandidates(raw, support)
-    AssertTrue "equal strong evidence is not a single recommendation", prediction.Count = 2
+    AssertTrue "equal strong evidence still returns one candidate", prediction.Count = 1
 End Sub
 
-Private Sub TestGroupingAndNoCandidate()
-    Dim mails As New Collection, low As clsMailRecord, high As clsMailRecord, tied As clsMailRecord, none As clsMailRecord, groups As Object
-    Set low = SampleMail(): low.EntryID = "low": Set low.Prediction = New clsPrediction: low.Prediction.AddCandidate "S|F", 0.6
-    Set high = SampleMail(): high.EntryID = "high": Set high.Prediction = New clsPrediction: high.Prediction.AddCandidate "S|F", 0.9
-    Set tied = SampleMail(): tied.EntryID = "tied": Set tied.Prediction = New clsPrediction: tied.Prediction.AddCandidate "S|F", 0.9
-    Set none = SampleMail(): none.EntryID = "none": Set none.Prediction = New clsPrediction
-    mails.Add low: mails.Add high: mails.Add tied: mails.Add none: Set groups = GroupPredictions(mails)
-    AssertTrue "first-candidate grouping", groups.Exists("S|F")
-    AssertTrue "confidence descending", groups("S|F")(1).EntryID = "high" And groups("S|F")(3).EntryID = "low"
-    AssertTrue "equal confidence stable order", groups("S|F")(2).EntryID = "tied"
-    AssertTrue "no-candidate section", groups.Exists("__NO_CANDIDATE__")
-End Sub
-
-Private Sub TestUICompactionModel()
-    Dim mails As New Collection, visible As Object, first As clsMailRecord, second As clsMailRecord
-    Set visible = CreateObject("Scripting.Dictionary")
-    Set first = SampleMail(): first.EntryID = "ui1": first.GroupKey = "A": mails.Add first: visible("ui1") = True
-    Set second = SampleMail(): second.EntryID = "ui2": second.GroupKey = "B": mails.Add second: visible("ui2") = True
-    AssertTrue "two visible groups", CountVisiblePredictionGroups(mails, visible) = 2
-    visible("ui1") = False
-    AssertTrue "empty group removed after action", CountVisiblePredictionGroups(mails, visible) = 1
+Private Sub TestFinalizeDecisions()
+    AssertEqual "actively marked current-batch item is kept", "KEEP", FinalizeDecision(True, olFlagMarked, False)
+    AssertEqual "no-flag candidate moves", "MOVE", FinalizeDecision(True, olNoFlag, True)
+    AssertEqual "completed flag is not KEEP", "MOVE", FinalizeDecision(True, olFlagComplete, True)
+    AssertEqual "completed flag without candidate is unresolved", "UNRESOLVED", FinalizeDecision(True, olFlagComplete, False)
+    AssertEqual "no-flag no-candidate blocks finalize", "UNRESOLVED", FinalizeDecision(True, olNoFlag, False)
+    AssertEqual "mail outside current batch ignored", "IGNORE", FinalizeDecision(False, olNoFlag, True)
+    AssertTrue "state activates only after complete preparation", ShouldActivateReviewState(True, True)
+    AssertTrue "partial preparation cannot activate state", Not ShouldActivateReviewState(False, True)
+    AssertTrue "missing review view cannot activate state", Not ShouldActivateReviewState(True, False)
 End Sub
 
 Private Sub TestFolderCollision()
@@ -207,13 +196,6 @@ Private Sub TestFolderCollision()
     AssertTrue "identical paths remain distinct", labels("S|1") <> labels("T|3")
 End Sub
 
-Private Sub TestFeedbackSemantics()
-    Dim p As New clsPrediction: p.AddCandidate "one", 0.8: p.AddCandidate "two", 0.6
-    AssertTrue "CHECK positive first", p.FirstKey = "one"
-    AssertTrue "ALT negative first positive second", p.SecondKey = "two" And p.FirstKey <> p.SecondKey
-    AssertTrue "REJECT has no invented positive", Len(vbNullString) = 0
-End Sub
-
 Private Sub TestAffectedFolderReconciliation()
     Dim stats As Object
     Set stats = CreateObject("Scripting.Dictionary")
@@ -226,13 +208,22 @@ End Sub
 Private Sub TestMalformedDatastore()
     AssertTrue "malformed datastore rejected", Not IsValidModelRecord("bad" & vbTab & "record")
     AssertTrue "negative count rejected", Not IsValidModelRecord("sender" & vbTab & "x" & vbTab & "s|f" & vbTab & "-1")
+    AssertTrue "generated empty datastore is valid", HasValidStatsStructure(True, True)
+    AssertTrue "header-only datastore is corrupt", Not HasValidStatsStructure(False, True)
 End Sub
 
 Private Sub TestSafeModelPair()
+    Dim stats As Object, folders As Object
     AssertTrue "complete pair is recoverable", HasCompleteModelPair(True, True)
     AssertTrue "partial pair is not recoverable", Not HasCompleteModelPair(True, False)
     AssertTrue "matching generation pair", PairIdsMatch("generation-1", "generation-1")
+    AssertTrue "empty generation pair rejected", Not PairIdsMatch(vbNullString, vbNullString)
     AssertTrue "interrupted mixed pair rejected", Not PairIdsMatch("generation-2", "generation-1")
+    Set stats = CreateObject("Scripting.Dictionary"): Set folders = CreateObject("Scripting.Dictionary")
+    stats("sender" & vbTab & "a" & vbTab & "S|missing") = 1#
+    AssertTrue "dangling model folder key rejected", Not ModelFolderKeysResolve(stats, folders)
+    folders("S|missing") = "Folder"
+    AssertTrue "model folder key resolves", ModelFolderKeysResolve(stats, folders)
 End Sub
 
 Private Sub TestStaleness()

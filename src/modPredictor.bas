@@ -150,7 +150,7 @@ End Sub
 
 Public Function RankCandidates(ByVal raw As Object, ByVal support As Object) As clsPrediction
     Dim result As New clsPrediction, key As Variant, score As Double, maximum As Double
-    Dim bestKey As String, secondKey As String, best As Double, second As Double
+    Dim bestKey As String, best As Double
     For Each key In raw.Keys
         If support.Exists(CStr(key)) Then
             If CDbl(support(key)) > 0 And CDbl(raw(key)) > maximum Then maximum = CDbl(raw(key))
@@ -162,56 +162,11 @@ Public Function RankCandidates(ByVal raw As Object, ByVal support As Object) As 
             If CDbl(support(key)) > 0 Then
                 score = ((CDbl(raw(key)) + 0.25) / (maximum + 0.25)) * SupportShrink(CDbl(support(key)))
                 If score > best Then
-                    second = best: secondKey = bestKey: best = score: bestKey = CStr(key)
-                ElseIf score > second Then
-                    second = score: secondKey = CStr(key)
+                    best = score: bestKey = CStr(key)
                 End If
             End If
         End If
     Next
     If best >= MS_MIN_CONFIDENCE Then result.AddCandidate bestKey, best
-    If second >= MS_MIN_CONFIDENCE Then result.AddCandidate secondKey, second
     Set RankCandidates = result
-End Function
-
-Public Function GroupPredictions(ByVal mails As Collection) As Object
-    Dim groups As Object, mail As clsMailRecord, key As String, bucket As Collection
-    Set groups = CreateObject("Scripting.Dictionary")
-    For Each mail In mails
-        key = mail.Prediction.FirstKey: If Len(key) = 0 Then key = "__NO_CANDIDATE__"
-        mail.GroupKey = key
-        If Not groups.Exists(key) Then Set bucket = New Collection: groups.Add key, bucket
-        AddMailByConfidence groups(key), mail
-    Next
-    Set GroupPredictions = groups
-End Function
-
-Private Sub AddMailByConfidence(ByVal bucket As Collection, ByVal mail As clsMailRecord)
-    Dim position As Long, score As Double, existing As clsMailRecord
-    score = FirstCandidateScore(mail)
-    For position = 1 To bucket.Count
-        Set existing = bucket(position)
-        If score > FirstCandidateScore(existing) Then
-            bucket.Add mail, , position
-            Exit Sub
-        End If
-    Next
-    bucket.Add mail
-End Sub
-
-Private Function FirstCandidateScore(ByVal mail As clsMailRecord) As Double
-    If Not mail.Prediction Is Nothing Then
-        If mail.Prediction.Count > 0 Then FirstCandidateScore = CDbl(mail.Prediction.Scores(1))
-    End If
-End Function
-
-Public Function CountVisiblePredictionGroups(ByVal mails As Collection, ByVal visibleByEntryID As Object) As Long
-    Dim groups As Object, mail As clsMailRecord
-    Set groups = CreateObject("Scripting.Dictionary")
-    For Each mail In mails
-        If visibleByEntryID.Exists(mail.EntryID) Then
-            If CBool(visibleByEntryID(mail.EntryID)) And Not groups.Exists(mail.GroupKey) Then groups.Add mail.GroupKey, True
-        End If
-    Next
-    CountVisiblePredictionGroups = groups.Count
 End Function

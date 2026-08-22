@@ -1,35 +1,24 @@
 # Architecture
 
-## 制約と境界
+## 境界
 
-本ツールは Outlook Classic の VBA プロジェクト内だけで動作する。早期バインディングする外部ライブラリ、Graph、OAuth、データベース、ルール変更を使わない。UserForm が提供する標準 MSForms 以外はすべて late binding (`Object` / `CreateObject`) で扱う。メールの本文、HTML 本文、添付は読まない。
+Outlook Classic VBA だけで動作し、late binding 可能な API を使う。本文、HTML 本文、添付、Graph、OAuth、外部プロセス、データベース、UserForm は使わない。
 
-## 処理パイプライン
+## Prepare (`RunMailSorter`)
 
-1. `RunMailSorter` が `Application.ActiveExplorer.CurrentFolder` を取得する。
-2. `modDataStore` が `state.tsv` の実更新時刻を調べる。72 時間以上なら再構築し、未満なら保存済み集計を読む。
-3. 再構築時、`modOutlookReader` は同一 Store のメールフォルダーを再帰探索する。元フォルダーと Deleted/Junk/Drafts/Sent/Outbox、非メールフォルダーを除外し、30 日の `Table`/`Restrict` メタデータだけを集計する。一時ファイルを検証し、直前の有効なファイル対をバックアップした後で本ファイルと置換する。中断で本ファイル対が壊れた場合は次回読込時にバックアップを復元する。
-4. 元フォルダーの `Table` を `ReceivedTime` 降順にして先頭 50 件だけを `clsMailRecord` にする。移動が決まるまで MailItem を生成しない。
-5. `modPredictor` が特徴＋値から移動先統計を引く転置インデックスを一度構築し、全 50 件を実メールの特徴だけで予測して第一候補キーでグループ化する。グループ内は第一候補の内部信頼度が高い順に並べるが、値自体は表示しない。
-6. `frmMailSorter` が標準コントロールを動的に生成する。WithEvents ハンドラーは Collection に保持される。
-7. 行またはグループ操作時だけ `GetItemFromID` で MailItem を取得して移動する。判断は `feedback.tsv` に即時追記する。
-8. フォーム終了後、今回移動した宛先フォルダーだけを直近30日分再走査して集計を調整し、REJECT の負例も軽量反映する。これは 72 時間の広域更新時計をリセットしない。
+1. `Application.ActiveExplorer.CurrentFolder` を元フォルダーにする。
+2. 72時間ごとのモデル更新では、同一 Store の対象フォルダーを過去30日分だけ走査する。走査が実質的に失敗した場合は既存モデルを置換しない。
+3. 元フォルダーの Table から全 MailItem の必要なヘッダー情報だけを読む。
+4. 一候補分類器で予測し、候補なしを明示する。
+5. 各メールへ表示用 `MailSorterDestination`、内部用 `MailSorterFolderKey` と `MailSorterBatchId` を保存する。
+6. バッチ ID と元フォルダーの StoreID/EntryID をローカル保存し、専用 `Mail Sorter Review` TableView を適用する。初回は可能なら現在の TableView をコピーする。
 
-## 保存形式
+## Review / Finalize
 
-- `model.tsv`: `feature`, `value`, `StoreID|FolderEntryID`, `weighted-count`。生メール履歴ではなく小さな事前集計。
-- `folders.tsv`: StoreID、Folder EntryID、表示用フルパス。
-- `feedback.tsv`: 時刻、CHECK/ALT/REJECT、メール EntryID、正例、負例。操作ごとに append。
-- `state.tsv`: 最後に広域モデル更新が成功した時刻。
+利用者は誤予測を Outlook 標準操作で移動し、元フォルダーに残すメールへ標準フラグを付ける。KEEP は `olFlagMarked` だけで、完了済みフラグは KEEP とみなさない。`FinalizeMailSorter` は保存された元フォルダーにまだ存在し、現在のバッチ ID を持つ MailItem だけを見る。最初の検証パスで未フラグかつ有効な移動先なしが1件でもあれば、何も移動せず中止する。検証成功後、フラグ付きはそのまま残し、未フラグの候補ありだけを `StoreID + EntryID` で解決したフォルダーへ移す。成功した自動移動は正例フィードバックへ追記し、移動後のフィードバック保存だけが失敗した場合は移動済みとして処理を続行し警告する。
 
-StoreID と EntryID を組み合わせるため、同名フォルダー同士を混同しない。TSV フィールドのタブと改行は除去する。
+## 分類器とデータ安全性
 
-## 分類器
+会話トピック、送信者、To、件名 token、CC、受信者リスト、弱い prior の既存重み、recency weighting、support shrink を維持する。日本語文字と2/3文字 n-gramを維持し、全角 ASCII は半角小文字へ正規化する。prior だけでは候補を作らない。
 
-会話トピック、送信者、To の各受信者、件名 token、CC の各受信者、移動先頻度の順に重みを下げ、受信者リスト全体の一致は追加の弱い特徴としてのみ使う。日本語件名は正規化後の連続部分に加えて重複なしの2文字・3文字 n-gramを上限付きで使う。履歴は30日内で指数的に recency weighting し、候補計算では加算 smoothing と `support/(support+2)` の shrinkage を適用する。この値は校正済み確率ではなく説明可能な比較スコアである。0.50 以上を降順で最大2件返し、該当なしは専用グループへ送る。
-
-CHECK は第一候補の正例、ALT は第一候補の負例と第二候補の正例、REJECT は存在する候補だけを負例として記録し、架空の正例を作らない。
-
-## 障害安全性
-
-広域モデルは一時ファイルからの置換なので、走査失敗時に既存モデルを置換しない。個別操作は「移動成功後にフィードバック追記、画面から除去」の順である。フォームを閉じても未操作行には副作用がない。移動後にローカルディスク書き込みが失敗する稀なケースでは移動自体は Outlook 側で完了するため、エラーを利用者へ通知できる運用上の余地が残る。
+`model.tsv` と `folders.tsv` は非空 pair ID の一致、所定ヘッダー、レコード形式、および全モデルフォルダーキーの解決を検証する。正しく生成されたゼロ件モデルと、必要ヘッダーのない破損ファイルを区別する。一時ファイル検証・バックアップ・置換により、有効な旧モデルを失敗した更新で上書きしない。

@@ -22,6 +22,7 @@ Public Function ReadModel(ByRef stats As Object, ByRef folders As Object) As Boo
     Set stats = CreateObject("Scripting.Dictionary"): Set folders = CreateObject("Scripting.Dictionary")
     If ReadStatsFile(DataPath("model.tsv"), stats) And ReadFoldersFile(DataPath("folders.tsv"), folders) Then
         If Not PairFilesMatch(DataPath("model.tsv"), DataPath("folders.tsv")) Then GoTo TryBackup
+        If Not ModelFolderKeysResolve(stats, folders) Then GoTo TryBackup
         ReadModel = True
         Exit Function
     End If
@@ -29,11 +30,22 @@ TryBackup:
     stats.RemoveAll: folders.RemoveAll
     If ReadStatsFile(DataPath("model.bak"), stats) And ReadFoldersFile(DataPath("folders.bak"), folders) Then
         If Not PairFilesMatch(DataPath("model.bak"), DataPath("folders.bak")) Then Exit Function
+        If Not ModelFolderKeysResolve(stats, folders) Then Exit Function
         Set fso = CreateObject("Scripting.FileSystemObject")
         fso.CopyFile DataPath("model.bak"), DataPath("model.tsv"), True
         fso.CopyFile DataPath("folders.bak"), DataPath("folders.tsv"), True
         ReadModel = True
     End If
+End Function
+
+Public Function ModelFolderKeysResolve(ByVal stats As Object, ByVal folders As Object) As Boolean
+    Dim key As Variant, parts() As String
+    For Each key In stats.Keys
+        parts = Split(CStr(key), vbTab)
+        If UBound(parts) <> 2 Then Exit Function
+        If Not folders.Exists(parts(2)) Then Exit Function
+    Next
+    ModelFolderKeysResolve = True
 End Function
 
 Public Function IsValidModelRecord(ByVal line As String) As Boolean
@@ -46,44 +58,55 @@ Public Function IsValidModelRecord(ByVal line As String) As Boolean
 End Function
 
 Private Function ReadStatsFile(ByVal path As String, ByVal stats As Object) As Boolean
-    Dim stream As Object, line As String, p() As String
+    Dim stream As Object, line As String, p() As String, sawPair As Boolean, sawSchema As Boolean
     On Error GoTo BadFile
     If Len(Dir$(path)) = 0 Then Exit Function
     Set stream = CreateObject("Scripting.FileSystemObject").OpenTextFile(path, 1, False, -1)
     Do While Not stream.AtEndOfStream
         line = stream.ReadLine
-        If Len(line) > 0 And Left$(line, 1) <> "#" Then
+        If Left$(line, 6) = "#pair" & vbTab And Len(Mid$(line, 7)) > 0 Then
+            sawPair = True
+        ElseIf line = "#feature" & vbTab & "value" & vbTab & "folder-key" & vbTab & "weighted-count" Then
+            sawSchema = True
+        ElseIf Len(line) > 0 And Left$(line, 1) <> "#" Then
             If Not IsValidModelRecord(line) Then GoTo BadFile
             p = Split(line, vbTab)
             stats(p(0) & vbTab & p(1) & vbTab & p(2)) = CDbl(p(3))
         End If
     Loop
-    stream.Close: ReadStatsFile = True: Exit Function
+    stream.Close: ReadStatsFile = HasValidStatsStructure(sawPair, sawSchema): Exit Function
 BadFile:
     On Error Resume Next: stream.Close
     stats.RemoveAll
 End Function
 
+Public Function HasValidStatsStructure(ByVal hasNonEmptyPairID As Boolean, ByVal hasSchemaHeader As Boolean) As Boolean
+    HasValidStatsStructure = hasNonEmptyPairID And hasSchemaHeader
+End Function
+
 Private Function ReadFoldersFile(ByVal path As String, ByVal folders As Object) As Boolean
-    Dim stream As Object, line As String, p() As String
+    Dim stream As Object, line As String, p() As String, sawPair As Boolean
     On Error GoTo BadFile
     If Len(Dir$(path)) = 0 Then Exit Function
     Set stream = CreateObject("Scripting.FileSystemObject").OpenTextFile(path, 1, False, -1)
     Do While Not stream.AtEndOfStream
         line = stream.ReadLine
-        If Len(line) > 0 And Left$(line, 1) <> "#" Then
+        If Left$(line, 6) = "#pair" & vbTab And Len(Mid$(line, 7)) > 0 Then
+            sawPair = True
+        ElseIf Len(line) > 0 And Left$(line, 1) <> "#" Then
             p = Split(line, vbTab): If UBound(p) <> 2 Then GoTo BadFile
+            If Len(p(0)) = 0 Or Len(p(1)) = 0 Or Len(p(2)) = 0 Then GoTo BadFile
             folders(FolderKey(p(0), p(1))) = p(2)
         End If
     Loop
-    stream.Close: ReadFoldersFile = True: Exit Function
+    stream.Close: ReadFoldersFile = sawPair: Exit Function
 BadFile:
     On Error Resume Next: stream.Close
     folders.RemoveAll
 End Function
 
 Public Function PairIdsMatch(ByVal modelPairID As String, ByVal folderPairID As String) As Boolean
-    PairIdsMatch = (modelPairID = folderPairID)
+    PairIdsMatch = (Len(modelPairID) > 0 And modelPairID = folderPairID)
 End Function
 
 Private Function PairFilesMatch(ByVal modelPath As String, ByVal folderPath As String) As Boolean
@@ -113,6 +136,7 @@ Public Sub SafeWriteModel(ByVal stats As Object, ByVal folders As Object, Option
     If Not ReadStatsFile(DataPath("model.tmp"), checkedStats) Then Err.Raise vbObjectError + 210, , "Temporary model validation failed"
     If Not ReadFoldersFile(DataPath("folders.tmp"), checkedFolders) Then Err.Raise vbObjectError + 211, , "Temporary folder validation failed"
     If Not PairFilesMatch(DataPath("model.tmp"), DataPath("folders.tmp")) Then Err.Raise vbObjectError + 213, , "Temporary model pair mismatch"
+    If Not ModelFolderKeysResolve(checkedStats, checkedFolders) Then Err.Raise vbObjectError + 214, , "Temporary model contains an unknown folder key"
     BackupCurrentModel
     On Error GoTo RollBack
     ReplaceFile DataPath("model.tmp"), DataPath("model.tsv")
