@@ -4,6 +4,8 @@
 
 Outlook Classic VBA だけで動作し、late binding 可能な API を使う。本文、HTML 本文、添付、Graph、OAuth、外部プロセス、データベース、UserForm は使わない。
 
+レビュー周辺は責務を分離する。`modMailSorter` は Prepare / Finalize の処理順序を担当し、Outlook の UserProperties・TableView・GetItemFromID / GetFolderFromID・Move などの統合点は `modOutlookAdapter` に集約する。Outlook オブジェクトを必要としない KEEP/MOVE/UNRESOLVED 判定、バッチ一致、軽量学習要否、表示ラベルなどは `modReviewLogic` に置き、実機がなくてもセルフテストできる境界を維持する。
+
 ## Prepare (`RunMailSorter`)
 
 1. `Application.ActiveExplorer.CurrentFolder` を元フォルダーにする。
