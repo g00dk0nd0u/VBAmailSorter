@@ -173,10 +173,15 @@ Private Sub TestAmbiguousConfidence()
 End Sub
 
 Private Sub TestFinalizeDecisions()
-    AssertEqual "flagged current-batch item is kept", "KEEP", FinalizeDecision(True, True, False)
-    AssertEqual "unflagged candidate moves", "MOVE", FinalizeDecision(True, False, True)
-    AssertEqual "unflagged no-candidate blocks finalize", "UNRESOLVED", FinalizeDecision(True, False, False)
-    AssertEqual "mail outside current batch ignored", "IGNORE", FinalizeDecision(False, False, True)
+    AssertEqual "actively marked current-batch item is kept", "KEEP", FinalizeDecision(True, olFlagMarked, False)
+    AssertEqual "no-flag candidate moves", "MOVE", FinalizeDecision(True, olNoFlag, True)
+    AssertEqual "completed flag is not KEEP", "MOVE", FinalizeDecision(True, olFlagComplete, True)
+    AssertEqual "completed flag without candidate is unresolved", "UNRESOLVED", FinalizeDecision(True, olFlagComplete, False)
+    AssertEqual "no-flag no-candidate blocks finalize", "UNRESOLVED", FinalizeDecision(True, olNoFlag, False)
+    AssertEqual "mail outside current batch ignored", "IGNORE", FinalizeDecision(False, olNoFlag, True)
+    AssertTrue "state activates only after complete preparation", ShouldActivateReviewState(True, True)
+    AssertTrue "partial preparation cannot activate state", Not ShouldActivateReviewState(False, True)
+    AssertTrue "missing review view cannot activate state", Not ShouldActivateReviewState(True, False)
 End Sub
 
 Private Sub TestFolderCollision()
