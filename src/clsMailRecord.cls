@@ -19,4 +19,3 @@ Public CCText As String
 Public Subject As String
 Public ConversationTopic As String
 Public Prediction As clsPrediction
-Public GroupKey As String

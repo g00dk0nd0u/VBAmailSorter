@@ -3,9 +3,26 @@ Option Explicit
 
 Public Function NormalizeWhitespace(ByVal value As String) As String
     Dim s As String
-    s = Replace(Replace(Replace(value, vbTab, " "), vbCr, " "), vbLf, " ")
+    s = FoldFullWidthASCII(value)
+    s = Replace(Replace(Replace(s, vbTab, " "), vbCr, " "), vbLf, " ")
     Do While InStr(s, "  ") > 0: s = Replace(s, "  ", " "): Loop
     NormalizeWhitespace = Trim$(LCase$(s))
+End Function
+
+Public Function FoldFullWidthASCII(ByVal value As String) As String
+    Dim i As Long, codePoint As Long, character As String, result As String
+    For i = 1 To Len(value)
+        character = Mid$(value, i, 1): codePoint = AscW(character)
+        If codePoint < 0 Then codePoint = codePoint + 65536
+        If codePoint >= &HFF01& And codePoint <= &HFF5E& Then
+            result = result & ChrW$(codePoint - &HFEE0&)
+        ElseIf codePoint = &H3000& Then
+            result = result & " "
+        Else
+            result = result & character
+        End If
+    Next
+    FoldFullWidthASCII = result
 End Function
 
 Public Function NormalizeAddress(ByVal value As String) As String

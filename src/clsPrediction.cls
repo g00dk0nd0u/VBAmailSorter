@@ -18,7 +18,7 @@ Private Sub Class_Initialize()
 End Sub
 
 Public Sub AddCandidate(ByVal folderKey As String, ByVal score As Double)
-    If FolderKeys.Count >= MS_MAX_CANDIDATES Then Exit Sub
+    If FolderKeys.Count >= 1 Then Exit Sub
     FolderKeys.Add folderKey
     Scores.Add score
 End Sub
@@ -29,8 +29,4 @@ End Property
 
 Public Property Get FirstKey() As String
     If FolderKeys.Count > 0 Then FirstKey = CStr(FolderKeys(1))
-End Property
-
-Public Property Get SecondKey() As String
-    If FolderKeys.Count > 1 Then SecondKey = CStr(FolderKeys(2))
 End Property

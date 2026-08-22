@@ -1,23 +1,24 @@
 Attribute VB_Name = "modOutlookReader"
 Option Explicit
 
-Public Function ReadLatestMailMetadata(ByVal sourceFolder As Object) As Collection
+Public Function ReadAllMailMetadata(ByVal sourceFolder As Object) As Collection
     Dim result As New Collection, table As Object, row As Object, m As clsMailRecord
-    Set table = sourceFolder.GetTable("[MessageClass] = 'IPM.Note'")
+    Set table = sourceFolder.GetTable
     table.Columns.RemoveAll
     AddColumns table
-    table.Sort "[ReceivedTime]", True
-    Do While Not table.EndOfTable And result.Count < MS_MAX_MESSAGES
+    Do While Not table.EndOfTable
         Set row = table.GetNextRow
-        Set m = MailFromRow(row, sourceFolder.StoreID)
-        result.Add m
+        If Left$(SafeRow(row, "MessageClass"), 8) = "IPM.Note" Then
+            Set m = MailFromRow(row, sourceFolder.StoreID)
+            result.Add m
+        End If
     Loop
-    Set ReadLatestMailMetadata = result
+    Set ReadAllMailMetadata = result
 End Function
 
 Private Sub AddColumns(ByVal table As Object)
     Dim names As Variant, n As Variant
-    names = Array("EntryID", "ReceivedTime", "SenderEmailAddress", "SenderName", "To", "CC", "Subject", "ConversationTopic")
+    names = Array("EntryID", "MessageClass", "ReceivedTime", "SenderEmailAddress", "SenderName", "To", "CC", "Subject", "ConversationTopic")
     For Each n In names: table.Columns.Add CStr(n): Next
 End Sub
 
@@ -36,18 +37,21 @@ Private Function SafeRow(ByVal row As Object, ByVal name As String) As String
 End Function
 
 Public Function BuildModel(ByVal sourceFolder As Object, ByRef stats As Object, ByRef folders As Object) As Boolean
+    Dim scannedFolders As Long
     Set stats = CreateObject("Scripting.Dictionary"): Set folders = CreateObject("Scripting.Dictionary")
     On Error GoTo Failed
-    ScanFolderTree sourceFolder.Store.GetRootFolder, sourceFolder, stats, folders, Now - MS_TRAINING_DAYS
+    If Not ScanFolderTree(sourceFolder.Store.GetRootFolder, sourceFolder, stats, folders, Now - MS_TRAINING_DAYS, scannedFolders) Then GoTo Failed
     BuildModel = True
     Exit Function
 Failed:
     Set stats = Nothing: Set folders = Nothing
 End Function
 
-Private Sub ScanFolderTree(ByVal folder As Object, ByVal source As Object, ByVal stats As Object, ByVal folders As Object, ByVal sinceAt As Date)
+Private Function ScanFolderTree(ByVal folder As Object, ByVal source As Object, ByVal stats As Object, ByVal folders As Object, ByVal sinceAt As Date, ByRef scannedFolders As Long) As Boolean
     Dim child As Object, table As Object, row As Object, m As clsMailRecord, key As String
+    On Error GoTo Failed
     If IsTrainableFolder(folder, source) Then
+        scannedFolders = scannedFolders + 1
         key = FolderKey(folder.StoreID, folder.EntryID): folders(key) = folder.FolderPath
         Set table = folder.GetTable("[ReceivedTime] >= '" & Format$(sinceAt, "ddddd h:nn AMPM") & "' AND [MessageClass] = 'IPM.Note'")
         table.Columns.RemoveAll: AddColumns table
@@ -56,10 +60,12 @@ Private Sub ScanFolderTree(ByVal folder As Object, ByVal source As Object, ByVal
             AddMailFeatures stats, m, key, RecencyWeight(m.ReceivedTime, Now)
         Loop
     End If
-    On Error Resume Next
-    For Each child In folder.Folders: ScanFolderTree child, source, stats, folders, sinceAt: Next
-    On Error GoTo 0
-End Sub
+    For Each child In folder.Folders
+        If Not ScanFolderTree(child, source, stats, folders, sinceAt, scannedFolders) Then Exit Function
+    Next
+    ScanFolderTree = True
+Failed:
+End Function
 
 Private Function IsTrainableFolder(ByVal folder As Object, ByVal source As Object) As Boolean
     Dim excluded As Variant, x As Variant
