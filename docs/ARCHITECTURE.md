@@ -13,7 +13,7 @@ Outlook Classic VBA だけで動作し、late binding 可能な API を使う。
 3. 元フォルダーの Table から全 MailItem の必要なヘッダー情報だけを読む。
 4. 一候補分類器で予測し、候補なしを明示する。
 5. 各メールへ表示用 `MailSorterDestination`、内部用 `MailSorterFolderKey` と `MailSorterBatchId` を保存する。
-6. バッチ ID と元フォルダーの StoreID/EntryID をローカル保存し、専用 `Mail Sorter Review` TableView を適用する。初回は可能なら現在の TableView をコピーする。
+6. 専用 `Mail Sorter Review` TableView を適用し、成功後にバッチ ID と元フォルダーの StoreID/EntryID をローカル保存する。初回は可能なら現在の TableView をコピーする。
 
 ## Review / Finalize
 
@@ -24,3 +24,5 @@ Outlook Classic VBA だけで動作し、late binding 可能な API を使う。
 会話トピック、送信者、To、件名 token、CC、受信者リスト、弱い prior の既存重み、recency weighting、support shrink を維持する。日本語文字と2/3文字 n-gramを維持し、全角 ASCII は半角小文字へ正規化する。prior だけでは候補を作らない。
 
 `model.tsv` と `folders.tsv` は非空 pair ID の一致、所定ヘッダー、レコード形式、および全モデルフォルダーキーの解決を検証する。正しく生成されたゼロ件モデルと、必要ヘッダーのない破損ファイルを区別する。一時ファイル検証・バックアップ・置換により、有効な旧モデルを失敗した更新で上書きしない。
+
+レビュー状態 `review.tsv` は schema、batch ID、StoreID、元フォルダー EntryID を必須とする。`review.tmp` へ書き、クローズ後に全内容を再読込・検証してから `review.tsv` へ昇格する。欠損、重複、未対応 schema、余分な行を含む状態は有効なバッチとして扱わず、Finalize は移動を行わない。

@@ -136,32 +136,50 @@ Private Function NewBatchID() As String
 End Function
 
 Private Sub WriteReviewState(ByVal batchID As String, ByVal storeID As String, ByVal sourceEntryID As String)
-    Dim stream As Object
-    Set stream = CreateObject("Scripting.FileSystemObject").CreateTextFile(DataPath("review.tsv"), True, True)
-    stream.WriteLine SanitizeField(batchID) & vbTab & SanitizeField(storeID) & vbTab & SanitizeField(sourceEntryID)
+    Dim stream As Object, checkedBatchID As String, checkedStoreID As String, checkedSourceEntryID As String
+    On Error GoTo Failed
+    Set stream = CreateObject("Scripting.FileSystemObject").CreateTextFile(DataPath("review.tmp"), True, True)
+    stream.WriteLine "#schema" & vbTab & "1"
+    stream.WriteLine "#batch" & vbTab & SanitizeField(batchID)
+    stream.WriteLine "#store" & vbTab & SanitizeField(storeID)
+    stream.WriteLine "#source" & vbTab & SanitizeField(sourceEntryID)
     stream.Close
+    If Not ParseReviewState(ReadTextFile(DataPath("review.tmp")), checkedBatchID, checkedStoreID, checkedSourceEntryID) Then
+        Err.Raise vbObjectError + 124, MS_APP_NAME, "Temporary review state validation failed."
+    End If
+    If Len(Dir$(DataPath("review.tsv"))) > 0 Then Err.Raise vbObjectError + 125, MS_APP_NAME, "An active review state already exists."
+    Name DataPath("review.tmp") As DataPath("review.tsv")
+    Exit Sub
+Failed:
+    On Error Resume Next
+    stream.Close
+    If Len(Dir$(DataPath("review.tmp"))) > 0 Then Kill DataPath("review.tmp")
+    If Len(Dir$(DataPath("review.tsv"))) > 0 Then Kill DataPath("review.tsv")
+    On Error GoTo 0
+    Err.Raise vbObjectError + 126, MS_APP_NAME, "The review state could not be saved."
 End Sub
 
 Private Function ReadReviewState(ByRef batchID As String, ByRef storeID As String, ByRef sourceEntryID As String) As Boolean
-    Dim stream As Object, line As String, parts() As String
     On Error GoTo Nope
     If Len(Dir$(DataPath("review.tsv"))) = 0 Then Exit Function
-    Set stream = CreateObject("Scripting.FileSystemObject").OpenTextFile(DataPath("review.tsv"), 1, False, -1)
-    If Not stream.AtEndOfStream Then line = stream.ReadLine
-    stream.Close
-    parts = Split(line, vbTab)
-    If UBound(parts) <> 2 Then Exit Function
-    batchID = parts(0)
-    storeID = parts(1)
-    sourceEntryID = parts(2)
-    ReadReviewState = (Len(batchID) > 0 And Len(storeID) > 0 And Len(sourceEntryID) > 0)
+    ReadReviewState = ParseReviewState(ReadTextFile(DataPath("review.tsv")), batchID, storeID, sourceEntryID)
 Nope:
 End Function
 
 Private Sub ClearReviewState()
     If Len(Dir$(DataPath("review.tsv"))) > 0 Then Kill DataPath("review.tsv")
-    If Len(Dir$(DataPath("review.tsv"))) > 0 Then Err.Raise vbObjectError + 123, MS_APP_NAME, "The active review state could not be invalidated."
+    If Len(Dir$(DataPath("review.tmp"))) > 0 Then Kill DataPath("review.tmp")
+    If Not ReviewStateIsCleared(Len(Dir$(DataPath("review.tsv"))) > 0, Len(Dir$(DataPath("review.tmp"))) > 0) Then
+        Err.Raise vbObjectError + 123, MS_APP_NAME, "The active review state could not be invalidated."
+    End If
 End Sub
+
+Private Function ReadTextFile(ByVal path As String) As String
+    Dim stream As Object
+    Set stream = CreateObject("Scripting.FileSystemObject").OpenTextFile(path, 1, False, -1)
+    ReadTextFile = stream.ReadAll
+    stream.Close
+End Function
 
 Private Sub ClearReviewStateSafely()
     On Error Resume Next
