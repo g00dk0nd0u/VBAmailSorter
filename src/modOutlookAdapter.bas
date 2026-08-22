@@ -1,6 +1,18 @@
 Attribute VB_Name = "modOutlookAdapter"
 Option Explicit
 
+Public Function ActiveSourceFolder() As Object
+    Set ActiveSourceFolder = Application.ActiveExplorer.CurrentFolder
+End Function
+
+Public Function GetMailItemByIDs(ByVal entryID As String, ByVal storeID As String) As Object
+    Set GetMailItemByIDs = Application.Session.GetItemFromID(entryID, storeID)
+End Function
+
+Public Function GetFolderByIDs(ByVal entryID As String, ByVal storeID As String) As Object
+    Set GetFolderByIDs = Application.Session.GetFolderFromID(entryID, storeID)
+End Function
+
 Public Function IsMailObject(ByVal item As Object) As Boolean
     On Error GoTo Nope
     IsMailObject = (item.Class = 43)
@@ -13,6 +25,14 @@ Public Function IsResolvableFolderKey(ByVal folderKey As String) As Boolean
     Set folder = ResolveFolder(folderKey)
     IsResolvableFolderKey = Not folder Is Nothing
 End Function
+
+Public Function ResolveDestinationFolder(ByVal folderKey As String) As Object
+    Set ResolveDestinationFolder = ResolveFolder(folderKey)
+End Function
+
+Public Sub MoveMailItem(ByVal item As Object, ByVal destination As Object)
+    item.Move destination
+End Sub
 
 Public Sub WritePredictionProperties(ByVal item As Object, ByVal batchID As String, ByVal folderKey As String, ByVal displayValue As String)
     SetItemProperty item, MS_PROP_DESTINATION, displayValue, True
@@ -33,8 +53,9 @@ Public Sub EnsureDestinationFolderField(ByVal source As Object)
     If property Is Nothing Then Set property = source.UserDefinedProperties.Add(MS_PROP_DESTINATION, olText)
 End Sub
 
-Public Sub ApplyReviewView(ByVal explorer As Object, ByVal source As Object)
-    Dim reviewView As Object, currentView As Object
+Public Sub ApplyReviewView(ByVal source As Object)
+    Dim explorer As Object, reviewView As Object, currentView As Object
+    Set explorer = Application.ActiveExplorer
     On Error Resume Next
     Set reviewView = source.Views.Item(MS_REVIEW_VIEW)
     On Error GoTo Failed
