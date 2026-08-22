@@ -20,6 +20,7 @@ Public Sub RunAllMailSorterTests()
     TestCandidates
     TestAmbiguousConfidence
     TestFinalizeDecisions
+    TestLightweightLearningDecisions
     TestFolderCollision
     TestAffectedFolderReconciliation
     TestMalformedDatastore
@@ -27,6 +28,20 @@ Public Sub RunAllMailSorterTests()
     TestStaleness
     Debug.Print "MailSorter tests: " & mPassed & " PASS, " & mFailed & " FAIL"
     If mFailed > 0 Then Err.Raise vbObjectError + 700, , CStr(mFailed) & " MailSorter test(s) failed"
+End Sub
+
+Private Sub TestLightweightLearningDecisions()
+    Dim affected As Object
+    Set affected = CreateObject("Scripting.Dictionary")
+    AssertTrue "no moves need no reconciliation", Not LightweightReconciliationRequired(affected)
+    AddAffectedDestination affected, "S|A"
+    AssertTrue "successful destination needs reconciliation", LightweightReconciliationRequired(affected)
+    AddAffectedDestination affected, "S|A"
+    AddAffectedDestination affected, "S|B"
+    AssertTrue "duplicate destinations collapse", affected.Count = 2
+    AssertTrue "learning failure does not undo successful move", MoveRemainsProcessed(True, False)
+    AssertTrue "failed move is not processed", Not MoveRemainsProcessed(False, True)
+    AssertTrue "lightweight save preserves refresh time", Not LightweightSaveUpdatesRefreshTime()
 End Sub
 
 Private Sub TestNormalization()
