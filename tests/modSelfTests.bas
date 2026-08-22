@@ -20,6 +20,7 @@ Public Sub RunAllMailSorterTests()
     TestCandidates
     TestAmbiguousConfidence
     TestFinalizeDecisions
+    TestReviewStateValidation
     TestLightweightLearningDecisions
     TestFolderCollision
     TestAffectedFolderReconciliation
@@ -28,6 +29,26 @@ Public Sub RunAllMailSorterTests()
     TestStaleness
     Debug.Print "MailSorter tests: " & mPassed & " PASS, " & mFailed & " FAIL"
     If mFailed > 0 Then Err.Raise vbObjectError + 700, , CStr(mFailed) & " MailSorter test(s) failed"
+End Sub
+
+Private Sub TestReviewStateValidation()
+    Dim batchID As String, storeID As String, sourceEntryID As String, validState As String
+    validState = "#schema" & vbTab & "1" & vbCrLf & "#batch" & vbTab & "batch-1" & vbCrLf & _
+        "#store" & vbTab & "store-1" & vbCrLf & "#source" & vbTab & "source-1" & vbCrLf
+    AssertTrue "valid review state parses", ParseReviewState(validState, batchID, storeID, sourceEntryID)
+    AssertTrue "valid review fields returned", batchID = "batch-1" And storeID = "store-1" And sourceEntryID = "source-1"
+    AssertTrue "empty batch rejected", Not ParseReviewState(Replace(validState, "#batch" & vbTab & "batch-1", "#batch" & vbTab), batchID, storeID, sourceEntryID)
+    AssertTrue "empty store rejected", Not ParseReviewState(Replace(validState, "#store" & vbTab & "store-1", "#store" & vbTab), batchID, storeID, sourceEntryID)
+    AssertTrue "empty source rejected", Not ParseReviewState(Replace(validState, "#source" & vbTab & "source-1", "#source" & vbTab), batchID, storeID, sourceEntryID)
+    AssertTrue "unsupported review schema rejected", Not ParseReviewState(Replace(validState, "#schema" & vbTab & "1", "#schema" & vbTab & "2"), batchID, storeID, sourceEntryID)
+    AssertTrue "duplicate review field rejected", Not ParseReviewState(validState & "#batch" & vbTab & "again" & vbCrLf, batchID, storeID, sourceEntryID)
+    AssertTrue "partial review state rejected", Not ParseReviewState("#schema" & vbTab & "1" & vbCrLf & "#batch" & vbTab & "batch-1", batchID, storeID, sourceEntryID)
+    AssertTrue "malformed review TSV rejected", Not ParseReviewState(Replace(validState, "#store" & vbTab & "store-1", "#store" & vbTab & "store-1" & vbTab & "extra"), batchID, storeID, sourceEntryID)
+    AssertTrue "garbage review line rejected", Not ParseReviewState(validState & "garbage" & vbCrLf, batchID, storeID, sourceEntryID)
+    AssertTrue "review tmp alone is inactive", Not ReviewStateIsActive(False, validState)
+    AssertTrue "failed review write leaves Finalize unavailable", Not ReviewStateIsActive(False, vbNullString)
+    AssertTrue "both review files absent is cleared", ReviewStateIsCleared(False, False)
+    AssertTrue "stale review tmp is not cleared", Not ReviewStateIsCleared(False, True)
 End Sub
 
 Private Sub TestLightweightLearningDecisions()

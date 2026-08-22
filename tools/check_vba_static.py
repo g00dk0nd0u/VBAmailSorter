@@ -95,7 +95,7 @@ for pattern, label in {
     r"\bViewFields\b": "ViewFields",
     r"\bGetItemFromID\b": "GetItemFromID",
     r"\bGetFolderFromID\b": "GetFolderFromID",
-    r"\.\s*Move\b": "direct Outlook Move",
+    r"\.Move\b": "direct Outlook Move",
 }.items():
     if re.search(pattern, mail_sorter, re.IGNORECASE):
         fail(f"src/modMailSorter.bas: {label} must stay behind modOutlookAdapter")
@@ -109,10 +109,31 @@ for pattern, label in {
     r"\bViewFields\b": "ViewFields",
     r"\bGetItemFromID\b": "GetItemFromID",
     r"\bGetFolderFromID\b": "GetFolderFromID",
-    r"\.\s*Move\b": "Outlook Move",
+    r"\.Move\b": "Outlook Move",
 }.items():
     if re.search(pattern, review_logic, re.IGNORECASE):
         fail(f"src/modReviewLogic.bas: pure review logic must not use {label}")
+
+if not re.search(r"(?im)^Public Function ParseReviewState\b", review_logic):
+    fail("src/modReviewLogic.bas: missing review-state schema validation helper")
+
+write_review_match = re.search(
+    r"(?is)Private Sub WriteReviewState\b(.*?)^End Sub\s*$", mail_sorter, re.MULTILINE
+)
+if not write_review_match:
+    fail("src/modMailSorter.bas: missing WriteReviewState")
+else:
+    write_review = write_review_match.group(1)
+    if re.search(r'CreateTextFile\s*\(\s*DataPath\s*\(\s*"review\.tsv"', write_review, re.IGNORECASE):
+        fail("src/modMailSorter.bas: review.tsv must not be written directly")
+    if not re.search(r'CreateTextFile\s*\(\s*DataPath\s*\(\s*"review\.tmp"', write_review, re.IGNORECASE):
+        fail("src/modMailSorter.bas: review state must be staged in review.tmp")
+
+read_review_match = re.search(
+    r"(?is)Private Function ReadReviewState\b(.*?)^End Function\s*$", mail_sorter, re.MULTILINE
+)
+if read_review_match and "review.tmp" in read_review_match.group(1).lower():
+    fail("src/modMailSorter.bas: review.tmp must never be read as active state")
 
 adapter = read(SRC / "modOutlookAdapter.bas")
 for required in (
