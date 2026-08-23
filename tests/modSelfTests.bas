@@ -144,25 +144,36 @@ Private Sub TestTokenization()
 End Sub
 
 Private Sub TestJapaneseNormalization()
-    AssertEqual "Japanese subject survives", "設備定例 議事録 project-a", NormalizeSubject("RE: 設備定例 議事録 Project-A")
-    AssertEqual "Japanese contiguous subject survives", "防水納まり確認", NormalizeSubject("防水納まり確認")
-    AssertEqual "mixed project code survives", "pj123_基礎躯体図", NormalizeSubject("PJ123_基礎躯体図")
-    AssertEqual "Japanese punctuation becomes spaces", "設備 定例 議事録", NormalizeSubject("設備【定例】：議事録")
-    AssertEqual "ConversationTopic normalization preserves Japanese", "防水納まり確認", NormalizeSubject("RE: 防水納まり確認")
-    AssertEqual "full-width project code", "pj123", NormalizeSubject("ＰＪ１２３")
-    AssertEqual "full-width letters", "abc", NormalizeSubject("ＡＢＣ")
-    AssertEqual "full-width digits", "123", NormalizeSubject("１２３")
+    Dim equipmentRegular As String, minutes As String, waterproof As String, foundationFrame As String
+    equipmentRegular = UnicodeChars(&H8A2D&, &H5099&, &H5B9A&, &H4F8B&)
+    minutes = UnicodeChars(&H8B70&, &H4E8B&, &H9332&)
+    waterproof = UnicodeChars(&H9632&, &H6C34&, &H7D0D&, &H307E&, &H308A&, &H78BA&, &H8A8D&)
+    foundationFrame = UnicodeChars(&H57FA&, &H790E&, &H8EAF&, &H4F53&, &H56F3&)
+
+    AssertEqual "Japanese subject survives", equipmentRegular & " " & minutes & " project-a", NormalizeSubject("RE: " & equipmentRegular & " " & minutes & " Project-A")
+    AssertEqual "Japanese contiguous subject survives", waterproof, NormalizeSubject(waterproof)
+    AssertEqual "mixed project code survives", "pj123_" & foundationFrame, NormalizeSubject("PJ123_" & foundationFrame)
+    AssertEqual "Japanese punctuation becomes spaces", UnicodeChars(&H8A2D&, &H5099&) & " " & UnicodeChars(&H5B9A&, &H4F8B&) & " " & minutes, _
+        NormalizeSubject(UnicodeChars(&H8A2D&, &H5099&, &H3010&, &H5B9A&, &H4F8B&, &H3011&, &HFF1A&) & minutes)
+    AssertEqual "ConversationTopic normalization preserves Japanese", waterproof, NormalizeSubject("RE: " & waterproof)
+    AssertEqual "full-width project code", "pj123", NormalizeSubject(UnicodeChars(&HFF30&, &HFF2A&, &HFF11&, &HFF12&, &HFF13&))
+    AssertEqual "full-width letters", "abc", NormalizeSubject(UnicodeChars(&HFF21&, &HFF22&, &HFF23&))
+    AssertEqual "full-width digits", "123", NormalizeSubject(UnicodeChars(&HFF11&, &HFF12&, &HFF13&))
 End Sub
 
 Private Sub TestJapaneseTokenization()
     Dim tokens As Collection, longSubject As String, i As Long
-    Set tokens = SubjectTokens("防水納まり確認")
-    AssertTrue "Japanese full segment token", HasToken(tokens, "防水納まり確認")
-    AssertTrue "Japanese 2-gram token", HasToken(tokens, "防水")
-    AssertTrue "Japanese 3-gram token", HasToken(tokens, "防水納")
-    Set tokens = SubjectTokens("PJ123_基礎躯体図")
-    AssertTrue "mixed ASCII code token", HasToken(tokens, "pj123_基礎躯体図")
-    AssertTrue "mixed Japanese n-gram", HasToken(tokens, "基礎")
+    Dim waterproof As String, foundationFrame As String
+    waterproof = UnicodeChars(&H9632&, &H6C34&, &H7D0D&, &H307E&, &H308A&, &H78BA&, &H8A8D&)
+    foundationFrame = UnicodeChars(&H57FA&, &H790E&, &H8EAF&, &H4F53&, &H56F3&)
+
+    Set tokens = SubjectTokens(waterproof)
+    AssertTrue "Japanese full segment token", HasToken(tokens, waterproof)
+    AssertTrue "Japanese 2-gram token", HasToken(tokens, UnicodeChars(&H9632&, &H6C34&))
+    AssertTrue "Japanese 3-gram token", HasToken(tokens, UnicodeChars(&H9632&, &H6C34&, &H7D0D&))
+    Set tokens = SubjectTokens("PJ123_" & foundationFrame)
+    AssertTrue "mixed ASCII code token", HasToken(tokens, "pj123_" & foundationFrame)
+    AssertTrue "mixed Japanese n-gram", HasToken(tokens, UnicodeChars(&H57FA&, &H790E&))
     For i = 1 To 100: longSubject = longSubject & ChrW$(&H4E00 + i): Next
     Set tokens = SubjectTokens(longSubject)
     AssertTrue "Japanese token count bounded", tokens.Count = MS_MAX_SUBJECT_TOKENS
@@ -232,7 +243,9 @@ Private Sub TestBoundedSubjectEvidence()
     Dim trainingMail As clsMailRecord, incomingMail As clsMailRecord, prediction As clsPrediction, i As Long
     Set stats = CreateObject("Scripting.Dictionary"): Set folders = CreateObject("Scripting.Dictionary")
     folders("S|Japanese") = "Japanese"
-    Set trainingMail = EmptyMail(): trainingMail.Subject = "防水納まり確認基礎躯体設備定例議事録"
+    Set trainingMail = EmptyMail()
+    trainingMail.Subject = UnicodeChars(&H9632&, &H6C34&, &H7D0D&, &H307E&, &H308A&, &H78BA&, &H8A8D&, _
+        &H57FA&, &H790E&, &H8EAF&, &H4F53&, &H8A2D&, &H5099&, &H5B9A&, &H4F8B&, &H8B70&, &H4E8B&, &H9332&)
     AddMailFeatures stats, trainingMail, "S|Japanese", 1#
     Set index = BuildFeatureIndex(stats, folders)
     Set incomingMail = EmptyMail(): incomingMail.Subject = trainingMail.Subject
@@ -371,6 +384,14 @@ Private Function SampleMail() As clsMailRecord
     m.SenderAddress = "Alice@example.com": m.ToText = "team@example.com": m.CCText = "boss@example.com"
     m.Subject = "RE: Project RFI-012": m.ConversationTopic = "Project RFI-012"
     Set SampleMail = m
+End Function
+
+Private Function UnicodeChars(ParamArray codePoints() As Variant) As String
+    Dim i As Long, result As String
+    For i = LBound(codePoints) To UBound(codePoints)
+        result = result & ChrW$(CLng(codePoints(i)))
+    Next
+    UnicodeChars = result
 End Function
 
 Private Function HasToken(ByVal tokens As Collection, ByVal expected As String) As Boolean
