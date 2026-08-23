@@ -11,6 +11,7 @@ Public Sub RunAllMailSorterTests()
     TestJapaneseNormalization
     TestJapaneseTokenization
     TestMailFolderItemType
+    TestTrainableFolderIdentity
     TestRecipientFeatures
     TestAggregation
     TestFeatureIndex
@@ -22,7 +23,6 @@ Public Sub RunAllMailSorterTests()
     TestFinalizeDecisions
     TestReviewStateValidation
     TestLightweightLearningDecisions
-    TestFinalizeRecoveryPolicy
     TestFolderCollision
     TestAffectedFolderReconciliation
     TestMalformedDatastore
@@ -32,46 +32,26 @@ Public Sub RunAllMailSorterTests()
     If mFailed > 0 Then Err.Raise vbObjectError + 700, , CStr(mFailed) & " MailSorter test(s) failed"
 End Sub
 
-Private Sub TestFinalizeRecoveryPolicy()
-    Dim affected As Object, batchID As String, storeID As String, sourceEntryID As String
-    Dim validState As String, readSucceeded As Boolean
-    Set affected = CreateObject("Scripting.Dictionary")
-    validState = "#schema" & vbTab & "1" & vbCrLf & "#batch" & vbTab & "batch-1" & vbCrLf & _
-        "#store" & vbTab & "store-1" & vbCrLf & "#source" & vbTab & "source-1" & vbCrLf
+Private Sub TestTrainableFolderIdentity()
+    Dim excluded As Object
+    Set excluded = CreateObject("Scripting.Dictionary")
+    excluded(FolderKey("Store-A", "Deleted")) = True
+    excluded(FolderKey("Store-A", "Drafts")) = True
+    excluded(FolderKey("Store-A", "Junk")) = True
+    excluded(FolderKey("Store-A", "Outbox")) = True
+    excluded(FolderKey("Store-A", "Sent")) = True
 
-    AssertTrue "unresolved prevalidation keeps review state", ShouldKeepFinalizeReviewState(False, False)
-    AssertTrue "fatal before first move keeps review state", ShouldKeepFinalizeReviewState(False, False)
-    AssertTrue "fatal before first move needs no reconciliation", Not ShouldReconcilePartialDestinations(False, affected)
-
-    AddAffectedDestination affected, "S|A"
-    AddAffectedDestination affected, "S|B"
-    AssertTrue "two moves remain authoritative after fatal failure", MoveRemainsProcessed(True, False)
-    AssertTrue "partial fatal keeps review state", ShouldKeepFinalizeReviewState(False, False)
-    AssertTrue "partial fatal reconciles successful destinations", ShouldReconcilePartialDestinations(False, affected)
-    AssertTrue "partial destinations reconcile without retry state", ShouldReconcilePartialDestinations(False, affected) And Not ShouldAdvertiseFinalizeRetry(False, False)
-    AddAffectedDestination affected, "S|A"
-    AssertTrue "duplicate successful destination reconciles once", affected.Count = 2
-
-    readSucceeded = ParseReviewState(validState, batchID, storeID, sourceEntryID)
-    AssertTrue "matching valid review state advertises retry", ShouldAdvertiseFinalizeRetry(False, ReviewStateMatchesExpected(readSucceeded, batchID, storeID, sourceEntryID, "batch-1", "store-1", "source-1"))
-    AssertTrue "missing review state does not advertise retry", Not ShouldAdvertiseFinalizeRetry(False, ReviewStateMatchesExpected(False, vbNullString, vbNullString, vbNullString, "batch-1", "store-1", "source-1"))
-    readSucceeded = ParseReviewState("malformed", batchID, storeID, sourceEntryID)
-    AssertTrue "malformed review state does not advertise retry", Not ShouldAdvertiseFinalizeRetry(False, ReviewStateMatchesExpected(readSucceeded, batchID, storeID, sourceEntryID, "batch-1", "store-1", "source-1"))
-    readSucceeded = ParseReviewState(validState, batchID, storeID, sourceEntryID)
-    AssertTrue "different batch does not advertise retry", Not ShouldAdvertiseFinalizeRetry(False, ReviewStateMatchesExpected(readSucceeded, batchID, storeID, sourceEntryID, "batch-2", "store-1", "source-1"))
-    AssertTrue "different source does not advertise retry", Not ShouldAdvertiseFinalizeRetry(False, ReviewStateMatchesExpected(readSucceeded, batchID, storeID, sourceEntryID, "batch-1", "store-1", "source-2"))
-
-    AssertTrue "feedback failure permits completed Finalize", ShouldClearFinalizeReviewState(True)
-    AssertTrue "feedback failure requires warning", FinalizeWarningRequired(True, 1)
-    AssertTrue "reconciliation failure does not undo moves", MoveRemainsProcessed(True, False)
-    AssertTrue "reconciliation failure permits state clear", ShouldClearFinalizeReviewState(True)
-    AssertTrue "reconciliation failure requires warning", FinalizeWarningRequired(True, 1)
-    AssertTrue "warning-only failure needs no retry", Not ShouldKeepFinalizeReviewState(True, True)
-    AssertTrue "clear-state failure is not partial retry policy", Not ShouldKeepFinalizeReviewState(True, False)
-    AssertTrue "missing state after cleanup is not claimed active", Not ShouldKeepFinalizeReviewState(True, True)
-    AssertTrue "successful Finalize clears review state", ShouldClearFinalizeReviewState(True)
-    AssertTrue "successful Finalize needs no warning", Not FinalizeWarningRequired(True, 0)
-
+    AssertTrue "training excludes source folder", Not IsTrainableFolderIdentity(FolderKey("Store-A", "Source"), FolderKey("Store-A", "Source"), True, excluded)
+    AssertTrue "training excludes same-store Sent Items", Not IsTrainableFolderIdentity(FolderKey("Store-A", "Sent"), FolderKey("Store-A", "Source"), True, excluded)
+    AssertTrue "training excludes Deleted Items", Not IsTrainableFolderIdentity(FolderKey("Store-A", "Deleted"), FolderKey("Store-A", "Source"), True, excluded)
+    AssertTrue "training excludes Drafts", Not IsTrainableFolderIdentity(FolderKey("Store-A", "Drafts"), FolderKey("Store-A", "Source"), True, excluded)
+    AssertTrue "training excludes Junk", Not IsTrainableFolderIdentity(FolderKey("Store-A", "Junk"), FolderKey("Store-A", "Source"), True, excluded)
+    AssertTrue "training excludes Outbox", Not IsTrainableFolderIdentity(FolderKey("Store-A", "Outbox"), FolderKey("Store-A", "Source"), True, excluded)
+    AssertTrue "training includes ordinary same-store mail folder", IsTrainableFolderIdentity(FolderKey("Store-A", "Projects"), FolderKey("Store-A", "Source"), True, excluded)
+    AssertTrue "training excludes non-mail folder", Not IsTrainableFolderIdentity(FolderKey("Store-A", "Calendar"), FolderKey("Store-A", "Source"), False, excluded)
+    AssertTrue "same EntryID in another Store remains distinct", IsTrainableFolderIdentity(FolderKey("Store-B", "Sent"), FolderKey("Store-A", "Source"), True, excluded)
+    Set excluded = CreateObject("Scripting.Dictionary")
+    AssertTrue "missing optional default folder does not reject ordinary folder", IsTrainableFolderIdentity(FolderKey("Store-A", "Archive"), FolderKey("Store-A", "Source"), True, excluded)
 End Sub
 
 Private Sub TestReviewStateValidation()

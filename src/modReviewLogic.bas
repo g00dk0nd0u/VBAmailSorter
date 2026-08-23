@@ -69,31 +69,6 @@ Public Function LightweightReconciliationRequired(ByVal affectedFolders As Objec
     LightweightReconciliationRequired = (affectedFolders.Count > 0)
 End Function
 
-Public Function ShouldClearFinalizeReviewState(ByVal moveLoopCompleted As Boolean) As Boolean
-    ShouldClearFinalizeReviewState = moveLoopCompleted
-End Function
-
-Public Function ShouldKeepFinalizeReviewState(ByVal moveLoopCompleted As Boolean, ByVal reviewStateCleared As Boolean) As Boolean
-    ShouldKeepFinalizeReviewState = Not moveLoopCompleted And Not reviewStateCleared
-End Function
-
-Public Function ReviewStateMatchesExpected(ByVal readSucceeded As Boolean, ByVal actualBatchID As String, ByVal actualStoreID As String, ByVal actualSourceEntryID As String, ByVal expectedBatchID As String, ByVal expectedStoreID As String, ByVal expectedSourceEntryID As String) As Boolean
-    If Not readSucceeded Then Exit Function
-    ReviewStateMatchesExpected = actualBatchID = expectedBatchID And actualStoreID = expectedStoreID And actualSourceEntryID = expectedSourceEntryID
-End Function
-
-Public Function ShouldAdvertiseFinalizeRetry(ByVal moveLoopCompleted As Boolean, ByVal activeReviewStateMatches As Boolean) As Boolean
-    ShouldAdvertiseFinalizeRetry = Not moveLoopCompleted And activeReviewStateMatches
-End Function
-
-Public Function ShouldReconcilePartialDestinations(ByVal moveLoopCompleted As Boolean, ByVal affectedFolders As Object) As Boolean
-    ShouldReconcilePartialDestinations = Not moveLoopCompleted And LightweightReconciliationRequired(affectedFolders)
-End Function
-
-Public Function FinalizeWarningRequired(ByVal moveLoopCompleted As Boolean, ByVal learningFailures As Long) As Boolean
-    FinalizeWarningRequired = moveLoopCompleted And learningFailures > 0
-End Function
-
 Public Function MoveRemainsProcessed(ByVal moveSucceeded As Boolean, ByVal learningSucceeded As Boolean) As Boolean
     MoveRemainsProcessed = moveSucceeded
 End Function

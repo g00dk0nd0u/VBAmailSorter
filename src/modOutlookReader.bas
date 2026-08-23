@@ -37,22 +37,27 @@ Private Function SafeRow(ByVal row As Object, ByVal name As String) As String
 End Function
 
 Public Function BuildModel(ByVal sourceFolder As Object, ByRef stats As Object, ByRef folders As Object) As Boolean
-    Dim scannedFolders As Long
+    Dim scannedFolders As Long, sourceStore As Object, excludedFolderKeys As Object
+    Dim sourceFolderKey As String
     Set stats = CreateObject("Scripting.Dictionary"): Set folders = CreateObject("Scripting.Dictionary")
     On Error GoTo Failed
-    If Not ScanFolderTree(sourceFolder.Store.GetRootFolder, sourceFolder, stats, folders, Now - MS_TRAINING_DAYS, scannedFolders) Then GoTo Failed
+    Set sourceStore = sourceFolder.Store
+    sourceFolderKey = FolderKey(sourceFolder.StoreID, sourceFolder.EntryID)
+    Set excludedFolderKeys = BuildExcludedFolderKeys(sourceStore)
+    If Not ScanFolderTree(sourceStore.GetRootFolder, sourceFolderKey, excludedFolderKeys, stats, folders, Now - MS_TRAINING_DAYS, scannedFolders) Then GoTo Failed
     BuildModel = True
     Exit Function
 Failed:
     Set stats = Nothing: Set folders = Nothing
 End Function
 
-Private Function ScanFolderTree(ByVal folder As Object, ByVal source As Object, ByVal stats As Object, ByVal folders As Object, ByVal sinceAt As Date, ByRef scannedFolders As Long) As Boolean
+Private Function ScanFolderTree(ByVal folder As Object, ByVal sourceFolderKey As String, ByVal excludedFolderKeys As Object, ByVal stats As Object, ByVal folders As Object, ByVal sinceAt As Date, ByRef scannedFolders As Long) As Boolean
     Dim child As Object, table As Object, row As Object, m As clsMailRecord, key As String
     On Error GoTo Failed
-    If IsTrainableFolder(folder, source) Then
+    key = FolderKey(folder.StoreID, folder.EntryID)
+    If IsTrainableFolderIdentity(key, sourceFolderKey, IsMailItemType(folder.DefaultItemType), excludedFolderKeys) Then
         scannedFolders = scannedFolders + 1
-        key = FolderKey(folder.StoreID, folder.EntryID): folders(key) = folder.FolderPath
+        folders(key) = folder.FolderPath
         Set table = folder.GetTable("[ReceivedTime] >= '" & Format$(sinceAt, "ddddd h:nn AMPM") & "' AND [MessageClass] = 'IPM.Note'")
         table.Columns.RemoveAll: AddColumns table
         Do While Not table.EndOfTable
@@ -61,23 +66,38 @@ Private Function ScanFolderTree(ByVal folder As Object, ByVal source As Object, 
         Loop
     End If
     For Each child In folder.Folders
-        If Not ScanFolderTree(child, source, stats, folders, sinceAt, scannedFolders) Then Exit Function
+        If Not ScanFolderTree(child, sourceFolderKey, excludedFolderKeys, stats, folders, sinceAt, scannedFolders) Then Exit Function
     Next
     ScanFolderTree = True
 Failed:
 End Function
 
-Private Function IsTrainableFolder(ByVal folder As Object, ByVal source As Object) As Boolean
-    Dim excluded As Variant, x As Variant
-    On Error GoTo No
-    If folder.EntryID = source.EntryID Then Exit Function
-    If Not IsMailItemType(folder.DefaultItemType) Then Exit Function
-    excluded = Array(olFolderDeletedItems, olFolderDrafts, olFolderJunk, olFolderOutbox, olFolderSentMail)
-    For Each x In excluded
-        If folder.EntryID = Application.Session.GetDefaultFolder(CLng(x)).EntryID Then Exit Function
+Private Function BuildExcludedFolderKeys(ByVal sourceStore As Object) As Object
+    Dim result As Object, folderTypes As Variant, folderType As Variant
+    Set result = CreateObject("Scripting.Dictionary")
+    folderTypes = Array(olFolderDeletedItems, olFolderDrafts, olFolderJunk, olFolderOutbox, olFolderSentMail)
+    For Each folderType In folderTypes
+        AddDefaultFolderKey sourceStore, CLng(folderType), result
     Next
-    IsTrainableFolder = True
-No:
+    Set BuildExcludedFolderKeys = result
+End Function
+
+Private Sub AddDefaultFolderKey(ByVal sourceStore As Object, ByVal folderType As Long, ByVal excludedFolderKeys As Object)
+    Dim specialFolder As Object
+    On Error GoTo Unavailable
+    Set specialFolder = sourceStore.GetDefaultFolder(folderType)
+    If specialFolder Is Nothing Then Exit Sub
+    excludedFolderKeys(FolderKey(specialFolder.StoreID, specialFolder.EntryID)) = True
+Unavailable:
+End Sub
+
+Public Function IsTrainableFolderIdentity(ByVal candidateFolderKey As String, ByVal sourceFolderKey As String, ByVal isMailFolder As Boolean, ByVal excludedFolderKeys As Object) As Boolean
+    If Not isMailFolder Then Exit Function
+    If candidateFolderKey = sourceFolderKey Then Exit Function
+    If Not excludedFolderKeys Is Nothing Then
+        If excludedFolderKeys.Exists(candidateFolderKey) Then Exit Function
+    End If
+    IsTrainableFolderIdentity = True
 End Function
 
 Public Function IsMailItemType(ByVal defaultItemType As Long) As Boolean
@@ -124,13 +144,3 @@ Private Sub ScanOneFolder(ByVal folder As Object, ByVal stats As Object, ByVal d
         AddMailFeatures stats, mail, destinationKey, RecencyWeight(mail.ReceivedTime, Now)
     Loop
 End Sub
-
-Public Function MoveMail(ByVal mail As clsMailRecord, ByVal destinationKey As String) As Boolean
-    Dim item As Object, destination As Object
-    On Error GoTo Failed
-    Set destination = ResolveFolder(destinationKey): If destination Is Nothing Then Exit Function
-    Set item = Application.Session.GetItemFromID(mail.EntryID, mail.StoreID)
-    item.Move destination
-    MoveMail = True
-Failed:
-End Function
