@@ -95,6 +95,7 @@ End Function
 
 Private Function IsJapaneseCharacter(ByVal character As String) As Boolean
     Dim codePoint As Long
+    If Len(character) = 0 Then Exit Function
     codePoint = AscW(character)
     If codePoint < 0 Then codePoint = codePoint + 65536
     IsJapaneseCharacter = IsJapaneseCodePoint(codePoint)
@@ -119,10 +120,14 @@ End Function
 Private Sub AddJapaneseNGrams(ByVal result As Collection, ByVal seen As Object, ByVal segment As String)
     Dim i As Long, runStart As Long, runLength As Long
     i = 1
-    Do While i <= Len(segment) And result.Count < MS_MAX_SUBJECT_TOKENS
+    Do While i <= Len(segment)
+        If result.Count >= MS_MAX_SUBJECT_TOKENS Then Exit Do
         If IsJapaneseCharacter(Mid$(segment, i, 1)) Then
             runStart = i
-            Do While i <= Len(segment) And IsJapaneseCharacter(Mid$(segment, i, 1)): i = i + 1: Loop
+            Do While i <= Len(segment)
+                If Not IsJapaneseCharacter(Mid$(segment, i, 1)) Then Exit Do
+                i = i + 1
+            Loop
             runLength = i - runStart
             AddNGrams result, seen, Mid$(segment, runStart, runLength), 2
             AddNGrams result, seen, Mid$(segment, runStart, runLength), 3
