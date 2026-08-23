@@ -19,23 +19,33 @@ End Function
 
 Public Function ReadModel(ByRef stats As Object, ByRef folders As Object) As Boolean
     Dim fso As Object
-    Set stats = CreateObject("Scripting.Dictionary"): Set folders = CreateObject("Scripting.Dictionary")
-    If ReadStatsFile(DataPath("model.tsv"), stats) And ReadFoldersFile(DataPath("folders.tsv"), folders) Then
-        If Not PairFilesMatch(DataPath("model.tsv"), DataPath("folders.tsv")) Then GoTo TryBackup
-        If Not ModelFolderKeysResolve(stats, folders) Then GoTo TryBackup
+    If TryReadValidatedModelPair(DataPath("model.tsv"), DataPath("folders.tsv"), stats, folders) Then
         ReadModel = True
         Exit Function
     End If
-TryBackup:
-    stats.RemoveAll: folders.RemoveAll
-    If ReadStatsFile(DataPath("model.bak"), stats) And ReadFoldersFile(DataPath("folders.bak"), folders) Then
-        If Not PairFilesMatch(DataPath("model.bak"), DataPath("folders.bak")) Then Exit Function
-        If Not ModelFolderKeysResolve(stats, folders) Then Exit Function
+    If TryReadValidatedModelPair(DataPath("model.bak"), DataPath("folders.bak"), stats, folders) Then
         Set fso = CreateObject("Scripting.FileSystemObject")
         fso.CopyFile DataPath("model.bak"), DataPath("model.tsv"), True
         fso.CopyFile DataPath("folders.bak"), DataPath("folders.tsv"), True
         ReadModel = True
     End If
+End Function
+
+Private Function TryReadValidatedModelPair(ByVal modelPath As String, ByVal foldersPath As String, ByRef stats As Object, ByRef folders As Object) As Boolean
+    Dim modelParsed As Boolean, foldersParsed As Boolean, pairMatches As Boolean, keysResolve As Boolean
+    Set stats = CreateObject("Scripting.Dictionary"): Set folders = CreateObject("Scripting.Dictionary")
+    modelParsed = ReadStatsFile(modelPath, stats)
+    foldersParsed = ReadFoldersFile(foldersPath, folders)
+    If modelParsed And foldersParsed Then
+        pairMatches = PairFilesMatch(modelPath, foldersPath)
+        keysResolve = ModelFolderKeysResolve(stats, folders)
+    End If
+    TryReadValidatedModelPair = IsValidatedModelPair(modelParsed, foldersParsed, pairMatches, keysResolve)
+    If Not TryReadValidatedModelPair Then stats.RemoveAll: folders.RemoveAll
+End Function
+
+Public Function IsValidatedModelPair(ByVal modelParsed As Boolean, ByVal foldersParsed As Boolean, ByVal pairMatches As Boolean, ByVal keysResolve As Boolean) As Boolean
+    IsValidatedModelPair = modelParsed And foldersParsed And pairMatches And keysResolve
 End Function
 
 Public Function ModelFolderKeysResolve(ByVal stats As Object, ByVal folders As Object) As Boolean
@@ -131,12 +141,7 @@ Public Sub SafeWriteModel(ByVal stats As Object, ByVal folders As Object, Option
     On Error GoTo Failed
     WriteStats DataPath("model.tmp"), stats, pairID
     WriteFolders DataPath("folders.tmp"), folders, pairID
-    Set checkedStats = CreateObject("Scripting.Dictionary")
-    Set checkedFolders = CreateObject("Scripting.Dictionary")
-    If Not ReadStatsFile(DataPath("model.tmp"), checkedStats) Then Err.Raise vbObjectError + 210, , "Temporary model validation failed"
-    If Not ReadFoldersFile(DataPath("folders.tmp"), checkedFolders) Then Err.Raise vbObjectError + 211, , "Temporary folder validation failed"
-    If Not PairFilesMatch(DataPath("model.tmp"), DataPath("folders.tmp")) Then Err.Raise vbObjectError + 213, , "Temporary model pair mismatch"
-    If Not ModelFolderKeysResolve(checkedStats, checkedFolders) Then Err.Raise vbObjectError + 214, , "Temporary model contains an unknown folder key"
+    If Not TryReadValidatedModelPair(DataPath("model.tmp"), DataPath("folders.tmp"), checkedStats, checkedFolders) Then Err.Raise vbObjectError + 210, , "Temporary model pair validation failed"
     BackupCurrentModel
     On Error GoTo RollBack
     ReplaceFile DataPath("model.tmp"), DataPath("model.tsv")
@@ -154,13 +159,12 @@ Failed:
 End Sub
 
 Private Sub BackupCurrentModel()
-    Dim fso As Object: Set fso = CreateObject("Scripting.FileSystemObject")
-    If HasCompleteModelPair(Len(Dir$(DataPath("model.tsv"))) > 0, Len(Dir$(DataPath("folders.tsv"))) > 0) Then
-        If PairFilesMatch(DataPath("model.tsv"), DataPath("folders.tsv")) Then
-            fso.CopyFile DataPath("model.tsv"), DataPath("model.bak"), True
-            fso.CopyFile DataPath("folders.tsv"), DataPath("folders.bak"), True
-        End If
-    ElseIf Not HasCompleteModelPair(Len(Dir$(DataPath("model.bak"))) > 0, Len(Dir$(DataPath("folders.bak"))) > 0) Then
+    Dim fso As Object, stats As Object, folders As Object, backupStats As Object, backupFolders As Object
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    If TryReadValidatedModelPair(DataPath("model.tsv"), DataPath("folders.tsv"), stats, folders) Then
+        fso.CopyFile DataPath("model.tsv"), DataPath("model.bak"), True
+        fso.CopyFile DataPath("folders.tsv"), DataPath("folders.bak"), True
+    ElseIf Not TryReadValidatedModelPair(DataPath("model.bak"), DataPath("folders.bak"), backupStats, backupFolders) Then
         If Len(Dir$(DataPath("model.bak"))) > 0 Then Kill DataPath("model.bak")
         If Len(Dir$(DataPath("folders.bak"))) > 0 Then Kill DataPath("folders.bak")
     End If
@@ -171,10 +175,15 @@ Public Function HasCompleteModelPair(ByVal modelExists As Boolean, ByVal folders
 End Function
 
 Private Sub RestoreModelBackup()
-    Dim fso As Object: Set fso = CreateObject("Scripting.FileSystemObject")
+    Dim fso As Object, stats As Object, folders As Object: Set fso = CreateObject("Scripting.FileSystemObject")
     On Error Resume Next
-    If Len(Dir$(DataPath("model.bak"))) > 0 Then fso.CopyFile DataPath("model.bak"), DataPath("model.tsv"), True ElseIf Len(Dir$(DataPath("model.tsv"))) > 0 Then Kill DataPath("model.tsv")
-    If Len(Dir$(DataPath("folders.bak"))) > 0 Then fso.CopyFile DataPath("folders.bak"), DataPath("folders.tsv"), True ElseIf Len(Dir$(DataPath("folders.tsv"))) > 0 Then Kill DataPath("folders.tsv")
+    If TryReadValidatedModelPair(DataPath("model.bak"), DataPath("folders.bak"), stats, folders) Then
+        fso.CopyFile DataPath("model.bak"), DataPath("model.tsv"), True
+        fso.CopyFile DataPath("folders.bak"), DataPath("folders.tsv"), True
+    Else
+        If Len(Dir$(DataPath("model.tsv"))) > 0 Then Kill DataPath("model.tsv")
+        If Len(Dir$(DataPath("folders.tsv"))) > 0 Then Kill DataPath("folders.tsv")
+    End If
     On Error GoTo 0
 End Sub
 

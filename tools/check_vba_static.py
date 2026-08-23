@@ -231,6 +231,43 @@ for required in (
     if required not in constants:
         fail(f"src/modConstants.bas: invariant missing: {required}")
 
+# Model recovery must share the full parser/pair/key validation path. A matching
+# pair ID by itself is never enough to overwrite or restore a backup.
+data_store = read(SRC / "modDataStore.bas")
+validated_pair = procedure_body(data_store, "Function", "TryReadValidatedModelPair")
+if validated_pair is None:
+    fail("src/modDataStore.bas: missing reusable validated model-pair reader")
+else:
+    for required in ("ReadStatsFile", "ReadFoldersFile", "PairFilesMatch", "ModelFolderKeysResolve"):
+        if required not in validated_pair:
+            fail(f"src/modDataStore.bas: validated model-pair reader must use {required}")
+
+backup_current = procedure_body(data_store, "Sub", "BackupCurrentModel")
+if backup_current is None:
+    fail("src/modDataStore.bas: missing BackupCurrentModel")
+else:
+    if "TryReadValidatedModelPair" not in backup_current:
+        fail("src/modDataStore.bas: BackupCurrentModel must require full pair validation")
+    if re.search(r"\bPairFilesMatch\b", backup_current, re.IGNORECASE):
+        fail("src/modDataStore.bas: pair-ID matching alone must not decide backup eligibility")
+
+read_model = procedure_body(data_store, "Function", "ReadModel")
+if read_model is None:
+    fail("src/modDataStore.bas: missing ReadModel")
+else:
+    backup_validation = re.search(
+        r'TryReadValidatedModelPair\s*\(\s*DataPath\s*\(\s*"model\.bak"\s*\)',
+        read_model,
+        re.IGNORECASE,
+    )
+    backup_restore = re.search(r'CopyFile[^\r\n]*"model\.bak"', read_model, re.IGNORECASE)
+    if backup_validation is None or backup_restore is None or backup_validation.start() > backup_restore.start():
+        fail("src/modDataStore.bas: ReadModel must fully validate backup before restoring it")
+
+restore_backup = procedure_body(data_store, "Sub", "RestoreModelBackup")
+if restore_backup is None or "TryReadValidatedModelPair" not in restore_backup:
+    fail("src/modDataStore.bas: rollback must reject an invalid backup pair")
+
 if errors:
     print("VBA static checks FAILED:")
     for error in errors:

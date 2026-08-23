@@ -326,6 +326,17 @@ Private Sub TestSafeModelPair()
     AssertTrue "dangling model folder key rejected", Not ModelFolderKeysResolve(stats, folders)
     folders("S|missing") = "Folder"
     AssertTrue "model folder key resolves", ModelFolderKeysResolve(stats, folders)
+    AssertTrue "valid current pair may replace backup", IsValidatedModelPair(True, True, True, True)
+    AssertTrue "missing current pair preserves good backup", Not IsValidatedModelPair(False, False, False, False)
+    AssertTrue "mismatched current pair preserves good backup", Not IsValidatedModelPair(True, True, False, True)
+    AssertTrue "malformed model preserves good backup", Not IsValidatedModelPair(False, True, True, True)
+    AssertTrue "malformed folders preserve good backup", Not IsValidatedModelPair(True, False, True, True)
+    AssertTrue "unresolved folder key preserves good backup", Not IsValidatedModelPair(True, True, True, False)
+    AssertTrue "valid backup can be restored", IsValidatedModelPair(True, True, True, True)
+    AssertTrue "malformed backup is rejected", Not IsValidatedModelPair(False, True, True, True)
+    AssertTrue "mismatched backup pair is rejected", Not IsValidatedModelPair(True, True, False, True)
+    AssertTrue "zero-record structured model remains valid", HasValidStatsStructure(True, True) And IsValidatedModelPair(True, True, True, True)
+    AssertTrue "matching IDs cannot hide malformed active model", Not IsValidatedModelPair(False, True, True, True)
 End Sub
 
 Private Sub TestStaleness()
