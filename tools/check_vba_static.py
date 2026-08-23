@@ -231,6 +231,80 @@ for required in (
     if required not in constants:
         fail(f"src/modConstants.bas: invariant missing: {required}")
 
+# Model recovery must share the full parser/pair/key validation path. A matching
+# pair ID by itself is never enough to overwrite or restore a backup.
+data_store = read(SRC / "modDataStore.bas")
+validated_pair = procedure_body(data_store, "Function", "TryReadValidatedModelPair")
+if validated_pair is None:
+    fail("src/modDataStore.bas: missing reusable validated model-pair reader")
+else:
+    for required in ("ReadStatsFile", "ReadFoldersFile", "PairFilesMatch", "ModelFolderKeysResolve"):
+        if required not in validated_pair:
+            fail(f"src/modDataStore.bas: validated model-pair reader must use {required}")
+
+backup_current = procedure_body(data_store, "Sub", "BackupCurrentModel")
+if backup_current is None:
+    fail("src/modDataStore.bas: missing BackupCurrentModel")
+else:
+    if "TryReadValidatedModelPair" not in backup_current:
+        fail("src/modDataStore.bas: BackupCurrentModel must require full pair validation")
+    if re.search(r"\bPairFilesMatch\b", backup_current, re.IGNORECASE):
+        fail("src/modDataStore.bas: pair-ID matching alone must not decide backup eligibility")
+    if re.search(
+        r'CopyFile[^\r\n]*DataPath\s*\(\s*"(?:model|folders)\.tsv"\s*\)[^\r\n]*DataPath\s*\(\s*"(?:model|folders)\.bak"\s*\)',
+        backup_current,
+        re.IGNORECASE,
+    ):
+        fail("src/modDataStore.bas: active files must not overwrite authoritative backups directly")
+
+    staged_paths = set(re.findall(r'DataPath\s*\(\s*"(model|folders)\.bak\.tmp"\s*\)', backup_current, re.IGNORECASE))
+    rollback_paths = set(re.findall(r'DataPath\s*\(\s*"(model|folders)\.bak\.old"\s*\)', backup_current, re.IGNORECASE))
+    if {name.lower() for name in staged_paths} != {"model", "folders"}:
+        fail("src/modDataStore.bas: BackupCurrentModel must stage both backup files")
+    if {name.lower() for name in rollback_paths} != {"model", "folders"}:
+        fail("src/modDataStore.bas: BackupCurrentModel must preserve both old backup files")
+
+    staged_validation = re.search(
+        r'TryReadValidatedModelPair\s*\([^\r\n]*\.bak\.tmp', backup_current, re.IGNORECASE
+    )
+    authoritative_promotion = re.search(
+        r'CopyFile[^\r\n]*\.bak\.tmp[^\r\n]*DataPath\s*\(\s*"(?:model|folders)\.bak"',
+        backup_current,
+        re.IGNORECASE,
+    )
+    if staged_validation is None or authoritative_promotion is None or staged_validation.start() > authoritative_promotion.start():
+        fail("src/modDataStore.bas: staged pair must be fully validated before promotion")
+    if "PromotionFailed:" not in backup_current or "RestoreStagedBackupPair" not in backup_current:
+        fail("src/modDataStore.bas: partial backup promotion must restore the old pair")
+    failed_handler = re.search(r"(?is)^\s*Failed:\s*(.*)\Z", backup_current, re.MULTILINE)
+    if failed_handler is None:
+        fail("src/modDataStore.bas: BackupCurrentModel must handle staging/recovery failures")
+    elif re.search(r"CleanupBackupWorkFiles\s+True\b", failed_handler.group(1), re.IGNORECASE):
+        fail("src/modDataStore.bas: generic failure cleanup must not unconditionally delete the rollback pair")
+    if "preserveRollbackPair" not in backup_current or "RollbackPairMustRemain" not in backup_current:
+        fail("src/modDataStore.bas: unresolved startup recovery must retain the validated rollback pair")
+
+read_model = procedure_body(data_store, "Function", "ReadModel")
+if read_model is None:
+    fail("src/modDataStore.bas: missing ReadModel")
+else:
+    backup_validation = re.search(
+        r'TryReadValidatedModelPair\s*\(\s*DataPath\s*\(\s*"model\.bak"\s*\)',
+        read_model,
+        re.IGNORECASE,
+    )
+    backup_restore = re.search(r'CopyFile[^\r\n]*"model\.bak"', read_model, re.IGNORECASE)
+    if backup_validation is None or backup_restore is None or backup_validation.start() > backup_restore.start():
+        fail("src/modDataStore.bas: ReadModel must fully validate backup before restoring it")
+
+restore_backup = procedure_body(data_store, "Sub", "RestoreModelBackup")
+if restore_backup is None or "TryReadValidatedModelPair" not in restore_backup:
+    fail("src/modDataStore.bas: rollback must reject an invalid backup pair")
+
+restore_staged = procedure_body(data_store, "Function", "RestoreStagedBackupPair")
+if restore_staged is None or "TryReadValidatedModelPair" not in restore_staged or "DeleteBackupPair" not in restore_staged:
+    fail("src/modDataStore.bas: partial backup promotion recovery must validate or remove the authoritative pair")
+
 if errors:
     print("VBA static checks FAILED:")
     for error in errors:
