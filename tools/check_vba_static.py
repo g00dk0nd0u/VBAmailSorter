@@ -166,6 +166,18 @@ else:
             fail("src/modMailSorter.bas: fatal Finalize must preserve review state")
         if "ShouldReconcilePartialDestinations" not in fatal_finalize or "ReconcileSuccessfulDestinations" not in fatal_finalize:
             fail("src/modMailSorter.bas: fatal Finalize lacks partial-destination reconciliation")
+        keep_at = fatal_finalize.find("ShouldKeepFinalizeReviewState")
+        reconcile_at = fatal_finalize.find("ShouldReconcilePartialDestinations")
+        if keep_at < 0 or reconcile_at < keep_at:
+            fail("src/modMailSorter.bas: partial reconciliation must be inside interrupted-move recovery")
+
+    partial_policy = procedure_body(review_logic, "Function", "ShouldReconcilePartialDestinations")
+    if partial_policy is None or not re.search(r"\bNot\s+moveLoopCompleted\b", partial_policy, re.IGNORECASE):
+        fail("src/modReviewLogic.bas: partial reconciliation must require an interrupted move phase")
+
+    source_item_loops = re.findall(r"(?im)^\s*For\s+index\s*=.*\bsource\.Items\.Count\b", finalize_body)
+    if len(source_item_loops) < 2:
+        fail("src/modMailSorter.bas: Finalize must validate and move only items still in source.Items")
 
     ordered_calls = [
         re.search(r"\bMoveMailItem\b", finalize_body, re.IGNORECASE),

@@ -51,7 +51,8 @@ Public Sub FinalizeMailSorter()
     Dim batchID As String, sourceStoreID As String, sourceEntryID As String
     Dim source As Object, item As Object, unresolved As Long, moved As Long, kept As Long
     Dim folderKey As String, actionName As String, destination As Object, feedbackMail As clsMailRecord
-    Dim index As Long, learningFailures As Long, affectedFolders As Object, moveLoopCompleted As Boolean
+    Dim index As Long, learningFailures As Long, affectedFolders As Object
+    Dim moveLoopCompleted As Boolean, reviewStateCleared As Boolean
     Dim fatalDescription As String
     On Error GoTo Failed
 
@@ -67,7 +68,7 @@ Public Sub FinalizeMailSorter()
         Set item = source.Items(index)
         If IsMailObject(item) Then
             folderKey = ItemPropertyText(item, MS_PROP_FOLDER_KEY)
-            actionName = FinalizeDecision(FinalizeItemIsEligible(True, ReviewBatchMatches(ItemPropertyText(item, MS_PROP_BATCH_ID), batchID)), item.FlagStatus, IsResolvableFolderKey(folderKey))
+            actionName = FinalizeDecision(ReviewBatchMatches(ItemPropertyText(item, MS_PROP_BATCH_ID), batchID), item.FlagStatus, IsResolvableFolderKey(folderKey))
             If actionName = "UNRESOLVED" Then unresolved = unresolved + 1
         End If
     Next index
@@ -81,7 +82,7 @@ Public Sub FinalizeMailSorter()
         Set item = source.Items(index)
         If IsMailObject(item) Then
             folderKey = ItemPropertyText(item, MS_PROP_FOLDER_KEY)
-            actionName = FinalizeDecision(FinalizeItemIsEligible(True, ReviewBatchMatches(ItemPropertyText(item, MS_PROP_BATCH_ID), batchID)), item.FlagStatus, IsResolvableFolderKey(folderKey))
+            actionName = FinalizeDecision(ReviewBatchMatches(ItemPropertyText(item, MS_PROP_BATCH_ID), batchID), item.FlagStatus, IsResolvableFolderKey(folderKey))
             If actionName = "KEEP" Then
                 kept = kept + 1
             ElseIf actionName = "MOVE" Then
@@ -102,7 +103,10 @@ Public Sub FinalizeMailSorter()
         If Not ReconcileSuccessfulDestinations(affectedFolders) Then learningFailures = learningFailures + 1
     End If
 
-    If ShouldClearFinalizeReviewState(moveLoopCompleted) Then ClearReviewState
+    If ShouldClearFinalizeReviewState(moveLoopCompleted) Then
+        ClearReviewState
+        reviewStateCleared = True
+    End If
     If FinalizeWarningRequired(moveLoopCompleted, learningFailures) Then
         MsgBox CStr(moved) & " messages moved; " & CStr(kept) & " flagged messages kept. Learning or persistence could not be fully updated.", vbExclamation, MS_APP_NAME
     Else
@@ -111,13 +115,17 @@ Public Sub FinalizeMailSorter()
     Exit Sub
 Failed:
     fatalDescription = Err.Description
-    If ShouldReconcilePartialDestinations(moveLoopCompleted, affectedFolders) Then
-        Call ReconcileSuccessfulDestinations(affectedFolders)
-    End If
-    If SuccessfulMovesProcessedCount(moved, True) > 0 Then
-        MsgBox "Finalize stopped after " & CStr(moved) & " messages were moved. The active review batch was kept so you can run Finalize again. Already moved messages will not be moved again.", vbExclamation, MS_APP_NAME
-    ElseIf ShouldKeepFinalizeReviewState(moveLoopCompleted) Then
-        MsgBox "Finalize stopped before any messages were moved. The active review batch was kept so you can run Finalize again.", vbExclamation, MS_APP_NAME
+    If ShouldKeepFinalizeReviewState(moveLoopCompleted, reviewStateCleared) Then
+        If ShouldReconcilePartialDestinations(moveLoopCompleted, affectedFolders) Then
+            Call ReconcileSuccessfulDestinations(affectedFolders)
+        End If
+        If moved > 0 Then
+            MsgBox "Finalize stopped after " & CStr(moved) & " messages were moved. The active review batch was kept so you can run Finalize again. Already moved messages will not be moved again.", vbExclamation, MS_APP_NAME
+        Else
+            MsgBox "Finalize stopped before any messages were moved. The active review batch was kept so you can run Finalize again.", vbExclamation, MS_APP_NAME
+        End If
+    ElseIf moveLoopCompleted And Not reviewStateCleared Then
+        MsgBox "All message moves completed, but Mail Sorter could not fully clear the review state.", vbExclamation, MS_APP_NAME
     Else
         MsgBox "Mail Sorter could not finalize: " & fatalDescription, vbExclamation, MS_APP_NAME
     End If

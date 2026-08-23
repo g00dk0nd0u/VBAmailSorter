@@ -36,29 +36,29 @@ Private Sub TestFinalizeRecoveryPolicy()
     Dim affected As Object
     Set affected = CreateObject("Scripting.Dictionary")
 
-    AssertTrue "unresolved prevalidation keeps review state", ShouldKeepFinalizeReviewState(False)
-    AssertTrue "unresolved prevalidation performs zero moves", SuccessfulMovesProcessedCount(0, False) = 0
-    AssertTrue "fatal before first move keeps review state", ShouldKeepFinalizeReviewState(False)
+    AssertTrue "unresolved prevalidation keeps review state", ShouldKeepFinalizeReviewState(False, False)
+    AssertTrue "fatal before first move keeps review state", ShouldKeepFinalizeReviewState(False, False)
     AssertTrue "fatal before first move needs no reconciliation", Not ShouldReconcilePartialDestinations(False, affected)
 
     AddAffectedDestination affected, "S|A"
     AddAffectedDestination affected, "S|B"
-    AssertTrue "two moves remain processed after fatal failure", SuccessfulMovesProcessedCount(2, True) = 2
-    AssertTrue "partial fatal keeps review state", ShouldKeepFinalizeReviewState(False)
+    AssertTrue "two moves remain authoritative after fatal failure", MoveRemainsProcessed(True, False)
+    AssertTrue "partial fatal keeps review state", ShouldKeepFinalizeReviewState(False, False)
     AssertTrue "partial fatal reconciles successful destinations", ShouldReconcilePartialDestinations(False, affected)
     AddAffectedDestination affected, "S|A"
     AssertTrue "duplicate successful destination reconciles once", affected.Count = 2
 
     AssertTrue "feedback failure permits completed Finalize", ShouldClearFinalizeReviewState(True)
     AssertTrue "feedback failure requires warning", FinalizeWarningRequired(True, 1)
-    AssertTrue "reconciliation failure does not undo moves", SuccessfulMovesProcessedCount(2, False) = 2
+    AssertTrue "reconciliation failure does not undo moves", MoveRemainsProcessed(True, False)
     AssertTrue "reconciliation failure permits state clear", ShouldClearFinalizeReviewState(True)
     AssertTrue "reconciliation failure requires warning", FinalizeWarningRequired(True, 1)
+    AssertTrue "warning-only failure needs no retry", Not ShouldKeepFinalizeReviewState(True, True)
+    AssertTrue "clear-state failure is not partial retry policy", Not ShouldKeepFinalizeReviewState(True, False)
+    AssertTrue "missing state after cleanup is not claimed active", Not ShouldKeepFinalizeReviewState(True, True)
     AssertTrue "successful Finalize clears review state", ShouldClearFinalizeReviewState(True)
     AssertTrue "successful Finalize needs no warning", Not FinalizeWarningRequired(True, 0)
 
-    AssertTrue "present current-batch item is eligible on rerun", FinalizeItemIsEligible(True, True)
-    AssertTrue "previously moved item is absent and skipped on rerun", Not FinalizeItemIsEligible(False, True)
 End Sub
 
 Private Sub TestReviewStateValidation()
