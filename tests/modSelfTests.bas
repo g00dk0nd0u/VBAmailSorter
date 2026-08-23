@@ -144,25 +144,25 @@ Private Sub TestTokenization()
 End Sub
 
 Private Sub TestJapaneseNormalization()
-    AssertEqual "Japanese subject survives", "İ”õ’è—á ‹c–˜^ project-a", NormalizeSubject("RE: İ”õ’è—á ‹c–˜^ Project-A")
-    AssertEqual "Japanese contiguous subject survives", "–h…”[‚Ü‚èŠm”F", NormalizeSubject("–h…”[‚Ü‚èŠm”F")
-    AssertEqual "mixed project code survives", "pj123_Šî‘b‹ë‘Ì}", NormalizeSubject("PJ123_Šî‘b‹ë‘Ì}")
-    AssertEqual "Japanese punctuation becomes spaces", "İ”õ ’è—á ‹c–˜^", NormalizeSubject("İ”õy’è—ázF‹c–˜^")
-    AssertEqual "ConversationTopic normalization preserves Japanese", "–h…”[‚Ü‚èŠm”F", NormalizeSubject("RE: –h…”[‚Ü‚èŠm”F")
-    AssertEqual "full-width project code", "pj123", NormalizeSubject("‚o‚i‚P‚Q‚R")
-    AssertEqual "full-width letters", "abc", NormalizeSubject("‚`‚a‚b")
-    AssertEqual "full-width digits", "123", NormalizeSubject("‚P‚Q‚R")
+    AssertEqual "Japanese subject survives", "è¨­å‚™å®šä¾‹ è­°äº‹éŒ² project-a", NormalizeSubject("RE: è¨­å‚™å®šä¾‹ è­°äº‹éŒ² Project-A")
+    AssertEqual "Japanese contiguous subject survives", "é˜²æ°´ç´ã¾ã‚Šç¢ºèª", NormalizeSubject("é˜²æ°´ç´ã¾ã‚Šç¢ºèª")
+    AssertEqual "mixed project code survives", "pj123_åŸºç¤èº¯ä½“å›³", NormalizeSubject("PJ123_åŸºç¤èº¯ä½“å›³")
+    AssertEqual "Japanese punctuation becomes spaces", "è¨­å‚™ å®šä¾‹ è­°äº‹éŒ²", NormalizeSubject("è¨­å‚™ã€å®šä¾‹ã€‘ï¼šè­°äº‹éŒ²")
+    AssertEqual "ConversationTopic normalization preserves Japanese", "é˜²æ°´ç´ã¾ã‚Šç¢ºèª", NormalizeSubject("RE: é˜²æ°´ç´ã¾ã‚Šç¢ºèª")
+    AssertEqual "full-width project code", "pj123", NormalizeSubject("ï¼°ï¼ªï¼‘ï¼’ï¼“")
+    AssertEqual "full-width letters", "abc", NormalizeSubject("ï¼¡ï¼¢ï¼£")
+    AssertEqual "full-width digits", "123", NormalizeSubject("ï¼‘ï¼’ï¼“")
 End Sub
 
 Private Sub TestJapaneseTokenization()
     Dim tokens As Collection, longSubject As String, i As Long
-    Set tokens = SubjectTokens("–h…”[‚Ü‚èŠm”F")
-    AssertTrue "Japanese full segment token", HasToken(tokens, "–h…”[‚Ü‚èŠm”F")
-    AssertTrue "Japanese 2-gram token", HasToken(tokens, "–h…")
-    AssertTrue "Japanese 3-gram token", HasToken(tokens, "–h…”[")
-    Set tokens = SubjectTokens("PJ123_Šî‘b‹ë‘Ì}")
-    AssertTrue "mixed ASCII code token", HasToken(tokens, "pj123_Šî‘b‹ë‘Ì}")
-    AssertTrue "mixed Japanese n-gram", HasToken(tokens, "Šî‘b")
+    Set tokens = SubjectTokens("é˜²æ°´ç´ã¾ã‚Šç¢ºèª")
+    AssertTrue "Japanese full segment token", HasToken(tokens, "é˜²æ°´ç´ã¾ã‚Šç¢ºèª")
+    AssertTrue "Japanese 2-gram token", HasToken(tokens, "é˜²æ°´")
+    AssertTrue "Japanese 3-gram token", HasToken(tokens, "é˜²æ°´ç´")
+    Set tokens = SubjectTokens("PJ123_åŸºç¤èº¯ä½“å›³")
+    AssertTrue "mixed ASCII code token", HasToken(tokens, "pj123_åŸºç¤èº¯ä½“å›³")
+    AssertTrue "mixed Japanese n-gram", HasToken(tokens, "åŸºç¤")
     For i = 1 To 100: longSubject = longSubject & ChrW$(&H4E00 + i): Next
     Set tokens = SubjectTokens(longSubject)
     AssertTrue "Japanese token count bounded", tokens.Count = MS_MAX_SUBJECT_TOKENS
@@ -232,7 +232,7 @@ Private Sub TestBoundedSubjectEvidence()
     Dim trainingMail As clsMailRecord, incomingMail As clsMailRecord, prediction As clsPrediction, i As Long
     Set stats = CreateObject("Scripting.Dictionary"): Set folders = CreateObject("Scripting.Dictionary")
     folders("S|Japanese") = "Japanese"
-    Set trainingMail = EmptyMail(): trainingMail.Subject = "–h…”[‚Ü‚èŠm”FŠî‘b‹ë‘Ìİ”õ’è—á‹c–˜^"
+    Set trainingMail = EmptyMail(): trainingMail.Subject = "é˜²æ°´ç´ã¾ã‚Šç¢ºèªåŸºç¤èº¯ä½“è¨­å‚™å®šä¾‹è­°äº‹éŒ²"
     AddMailFeatures stats, trainingMail, "S|Japanese", 1#
     Set index = BuildFeatureIndex(stats, folders)
     Set incomingMail = EmptyMail(): incomingMail.Subject = trainingMail.Subject

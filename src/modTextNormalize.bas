@@ -26,10 +26,15 @@ Public Function FoldFullWidthASCII(ByVal value As String) As String
 End Function
 
 Public Function NormalizeAddress(ByVal value As String) As String
-    Dim s As String, p As Long
+    Dim s As String, p As Long, q As Long
     s = NormalizeWhitespace(value)
     p = InStr(s, "<")
-    If p > 0 And InStr(p, s, ">") > p Then s = Mid$(s, p + 1, InStr(p, s, ">") - p - 1)
+    If p > 0 Then
+        q = InStr(p, s, ">")
+        If q > p Then
+            s = Mid$(s, p + 1, q - p - 1)
+        End If
+    End If
     NormalizeAddress = Replace(Trim$(s), " ", "")
 End Function
 
