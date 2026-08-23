@@ -20,6 +20,19 @@ def read(path: Path) -> str:
     return path.read_text(encoding="utf-8-sig")
 
 
+def procedure_body(text: str, kind: str, name: str) -> str | None:
+    """Return one VBA procedure without depending on indentation or line wrapping."""
+    start = re.search(
+        rf"(?im)^\s*(?:Public|Private)?\s*{kind}\s+{re.escape(name)}\b", text
+    )
+    if not start:
+        return None
+    end = re.search(rf"(?im)^\s*End\s+{kind}\s*$", text[start.end():])
+    if not end:
+        return None
+    return text[start.end():start.end() + end.start()]
+
+
 source_files = sorted([*SRC.glob("*.bas"), *SRC.glob("*.cls")])
 test_files = sorted(TESTS.glob("*.bas"))
 
@@ -134,6 +147,35 @@ read_review_match = re.search(
 )
 if read_review_match and "review.tmp" in read_review_match.group(1).lower():
     fail("src/modMailSorter.bas: review.tmp must never be read as active state")
+
+# Finalize recovery guarantees: completed work clears state, while the fatal
+# handler preserves it and attempts best-effort reconciliation after any moves.
+finalize_body = procedure_body(mail_sorter, "Sub", "FinalizeMailSorter")
+if finalize_body is None:
+    fail("src/modMailSorter.bas: missing FinalizeMailSorter")
+else:
+    failed_label = re.search(r"(?im)^\s*Failed:\s*$", finalize_body)
+    if not failed_label:
+        fail("src/modMailSorter.bas: FinalizeMailSorter has no fatal handler")
+    else:
+        normal_finalize = finalize_body[:failed_label.start()]
+        fatal_finalize = finalize_body[failed_label.end():]
+        if "ClearReviewState" not in normal_finalize:
+            fail("src/modMailSorter.bas: completed Finalize must clear review state")
+        if "ClearReviewState" in fatal_finalize:
+            fail("src/modMailSorter.bas: fatal Finalize must preserve review state")
+        if "ShouldReconcilePartialDestinations" not in fatal_finalize or "ReconcileSuccessfulDestinations" not in fatal_finalize:
+            fail("src/modMailSorter.bas: fatal Finalize lacks partial-destination reconciliation")
+
+    ordered_calls = [
+        re.search(r"\bMoveMailItem\b", finalize_body, re.IGNORECASE),
+        re.search(r"\bAddAffectedDestination\b", finalize_body, re.IGNORECASE),
+        re.search(r"\bAppendAcceptedFeedback\b", finalize_body, re.IGNORECASE),
+    ]
+    if any(call is None for call in ordered_calls) or not (
+        ordered_calls[0].start() < ordered_calls[1].start() < ordered_calls[2].start()
+    ):
+        fail("src/modMailSorter.bas: successful Move must be recorded before feedback persistence")
 
 adapter = read(SRC / "modOutlookAdapter.bas")
 for required in (

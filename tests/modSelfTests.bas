@@ -22,6 +22,7 @@ Public Sub RunAllMailSorterTests()
     TestFinalizeDecisions
     TestReviewStateValidation
     TestLightweightLearningDecisions
+    TestFinalizeRecoveryPolicy
     TestFolderCollision
     TestAffectedFolderReconciliation
     TestMalformedDatastore
@@ -29,6 +30,35 @@ Public Sub RunAllMailSorterTests()
     TestStaleness
     Debug.Print "MailSorter tests: " & mPassed & " PASS, " & mFailed & " FAIL"
     If mFailed > 0 Then Err.Raise vbObjectError + 700, , CStr(mFailed) & " MailSorter test(s) failed"
+End Sub
+
+Private Sub TestFinalizeRecoveryPolicy()
+    Dim affected As Object
+    Set affected = CreateObject("Scripting.Dictionary")
+
+    AssertTrue "unresolved prevalidation keeps review state", ShouldKeepFinalizeReviewState(False)
+    AssertTrue "unresolved prevalidation performs zero moves", SuccessfulMovesProcessedCount(0, False) = 0
+    AssertTrue "fatal before first move keeps review state", ShouldKeepFinalizeReviewState(False)
+    AssertTrue "fatal before first move needs no reconciliation", Not ShouldReconcilePartialDestinations(False, affected)
+
+    AddAffectedDestination affected, "S|A"
+    AddAffectedDestination affected, "S|B"
+    AssertTrue "two moves remain processed after fatal failure", SuccessfulMovesProcessedCount(2, True) = 2
+    AssertTrue "partial fatal keeps review state", ShouldKeepFinalizeReviewState(False)
+    AssertTrue "partial fatal reconciles successful destinations", ShouldReconcilePartialDestinations(False, affected)
+    AddAffectedDestination affected, "S|A"
+    AssertTrue "duplicate successful destination reconciles once", affected.Count = 2
+
+    AssertTrue "feedback failure permits completed Finalize", ShouldClearFinalizeReviewState(True)
+    AssertTrue "feedback failure requires warning", FinalizeWarningRequired(True, 1)
+    AssertTrue "reconciliation failure does not undo moves", SuccessfulMovesProcessedCount(2, False) = 2
+    AssertTrue "reconciliation failure permits state clear", ShouldClearFinalizeReviewState(True)
+    AssertTrue "reconciliation failure requires warning", FinalizeWarningRequired(True, 1)
+    AssertTrue "successful Finalize clears review state", ShouldClearFinalizeReviewState(True)
+    AssertTrue "successful Finalize needs no warning", Not FinalizeWarningRequired(True, 0)
+
+    AssertTrue "present current-batch item is eligible on rerun", FinalizeItemIsEligible(True, True)
+    AssertTrue "previously moved item is absent and skipped on rerun", Not FinalizeItemIsEligible(False, True)
 End Sub
 
 Private Sub TestReviewStateValidation()

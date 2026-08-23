@@ -69,6 +69,30 @@ Public Function LightweightReconciliationRequired(ByVal affectedFolders As Objec
     LightweightReconciliationRequired = (affectedFolders.Count > 0)
 End Function
 
+Public Function ShouldClearFinalizeReviewState(ByVal moveLoopCompleted As Boolean) As Boolean
+    ShouldClearFinalizeReviewState = moveLoopCompleted
+End Function
+
+Public Function ShouldKeepFinalizeReviewState(ByVal moveLoopCompleted As Boolean) As Boolean
+    ShouldKeepFinalizeReviewState = Not ShouldClearFinalizeReviewState(moveLoopCompleted)
+End Function
+
+Public Function ShouldReconcilePartialDestinations(ByVal moveLoopCompleted As Boolean, ByVal affectedFolders As Object) As Boolean
+    ShouldReconcilePartialDestinations = Not moveLoopCompleted And LightweightReconciliationRequired(affectedFolders)
+End Function
+
+Public Function FinalizeWarningRequired(ByVal moveLoopCompleted As Boolean, ByVal learningFailures As Long) As Boolean
+    FinalizeWarningRequired = moveLoopCompleted And learningFailures > 0
+End Function
+
+Public Function FinalizeItemIsEligible(ByVal isPresentInSource As Boolean, ByVal isCurrentBatch As Boolean) As Boolean
+    FinalizeItemIsEligible = isPresentInSource And isCurrentBatch
+End Function
+
+Public Function SuccessfulMovesProcessedCount(ByVal successfulMoveCount As Long, ByVal laterFatalFailure As Boolean) As Long
+    SuccessfulMovesProcessedCount = successfulMoveCount
+End Function
+
 Public Function MoveRemainsProcessed(ByVal moveSucceeded As Boolean, ByVal learningSucceeded As Boolean) As Boolean
     MoveRemainsProcessed = moveSucceeded
 End Function
