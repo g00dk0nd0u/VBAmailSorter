@@ -48,6 +48,22 @@ Public Function IsValidatedModelPair(ByVal modelParsed As Boolean, ByVal folders
     IsValidatedModelPair = modelParsed And foldersParsed And pairMatches And keysResolve
 End Function
 
+Public Function CanStageBackupCandidate(ByVal currentPairValid As Boolean) As Boolean
+    CanStageBackupCandidate = currentPairValid
+End Function
+
+Public Function CanPromoteBackupCandidate(ByVal currentPairValid As Boolean, ByVal stagedPairValid As Boolean) As Boolean
+    CanPromoteBackupCandidate = currentPairValid And stagedPairValid
+End Function
+
+Public Function BackupFailurePreservesOldPair(ByVal oldAuthoritativePairValid As Boolean, ByVal rollbackPairValid As Boolean, ByVal promotionStarted As Boolean) As Boolean
+    If promotionStarted Then
+        BackupFailurePreservesOldPair = rollbackPairValid
+    Else
+        BackupFailurePreservesOldPair = oldAuthoritativePairValid
+    End If
+End Function
+
 Public Function ModelFolderKeysResolve(ByVal stats As Object, ByVal folders As Object) As Boolean
     Dim key As Variant, parts() As String
     For Each key In stats.Keys
@@ -159,15 +175,85 @@ Failed:
 End Sub
 
 Private Sub BackupCurrentModel()
-    Dim fso As Object, stats As Object, folders As Object, backupStats As Object, backupFolders As Object
+    Dim fso As Object, stats As Object, folders As Object, checkedStats As Object, checkedFolders As Object
+    Dim oldStats As Object, oldFolders As Object, hadValidBackup As Boolean
     Set fso = CreateObject("Scripting.FileSystemObject")
-    If TryReadValidatedModelPair(DataPath("model.tsv"), DataPath("folders.tsv"), stats, folders) Then
-        fso.CopyFile DataPath("model.tsv"), DataPath("model.bak"), True
-        fso.CopyFile DataPath("folders.tsv"), DataPath("folders.bak"), True
-    ElseIf Not TryReadValidatedModelPair(DataPath("model.bak"), DataPath("folders.bak"), backupStats, backupFolders) Then
-        If Len(Dir$(DataPath("model.bak"))) > 0 Then Kill DataPath("model.bak")
-        If Len(Dir$(DataPath("folders.bak"))) > 0 Then Kill DataPath("folders.bak")
+    On Error GoTo Failed
+    CleanupBackupWorkFiles False
+    If TryReadValidatedModelPair(DataPath("model.bak.old"), DataPath("folders.bak.old"), oldStats, oldFolders) Then
+        If Not TryReadValidatedModelPair(DataPath("model.bak"), DataPath("folders.bak"), checkedStats, checkedFolders) Then
+            If Not RestoreStagedBackupPair Then Err.Raise vbObjectError + 220, , "Previous backup rollback could not be restored"
+        End If
     End If
+    CleanupBackupWorkFiles True
+
+    If Not TryReadValidatedModelPair(DataPath("model.tsv"), DataPath("folders.tsv"), stats, folders) Then
+        If Not TryReadValidatedModelPair(DataPath("model.bak"), DataPath("folders.bak"), oldStats, oldFolders) Then DeleteBackupPair
+        CleanupBackupWorkFiles True
+        Exit Sub
+    End If
+
+    fso.CopyFile DataPath("model.tsv"), DataPath("model.bak.tmp"), True
+    fso.CopyFile DataPath("folders.tsv"), DataPath("folders.bak.tmp"), True
+    If Not TryReadValidatedModelPair(DataPath("model.bak.tmp"), DataPath("folders.bak.tmp"), checkedStats, checkedFolders) Then Err.Raise vbObjectError + 215, , "Staged backup pair validation failed"
+
+    hadValidBackup = TryReadValidatedModelPair(DataPath("model.bak"), DataPath("folders.bak"), oldStats, oldFolders)
+    If hadValidBackup Then
+        fso.CopyFile DataPath("model.bak"), DataPath("model.bak.old"), True
+        fso.CopyFile DataPath("folders.bak"), DataPath("folders.bak.old"), True
+        If Not TryReadValidatedModelPair(DataPath("model.bak.old"), DataPath("folders.bak.old"), oldStats, oldFolders) Then Err.Raise vbObjectError + 216, , "Backup rollback pair validation failed"
+    Else
+        DeleteBackupPair
+    End If
+
+    On Error GoTo PromotionFailed
+    fso.CopyFile DataPath("model.bak.tmp"), DataPath("model.bak"), True
+    fso.CopyFile DataPath("folders.bak.tmp"), DataPath("folders.bak"), True
+    If Not TryReadValidatedModelPair(DataPath("model.bak"), DataPath("folders.bak"), checkedStats, checkedFolders) Then Err.Raise vbObjectError + 217, , "Promoted backup pair validation failed"
+    CleanupBackupWorkFiles True
+    Exit Sub
+
+PromotionFailed:
+    If hadValidBackup Then
+        If RestoreStagedBackupPair Then CleanupBackupWorkFiles True Else CleanupBackupWorkFiles False
+    Else
+        DeleteBackupPair
+        CleanupBackupWorkFiles True
+    End If
+    Err.Raise vbObjectError + 218, MS_APP_NAME, "Backup promotion failed."
+Failed:
+    CleanupBackupWorkFiles True
+    Err.Raise vbObjectError + 219, MS_APP_NAME, "Backup staging failed."
+End Sub
+
+Private Function RestoreStagedBackupPair() As Boolean
+    Dim fso As Object, stats As Object, folders As Object
+    On Error GoTo RestoreFailed
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    fso.CopyFile DataPath("model.bak.old"), DataPath("model.bak"), True
+    fso.CopyFile DataPath("folders.bak.old"), DataPath("folders.bak"), True
+    RestoreStagedBackupPair = TryReadValidatedModelPair(DataPath("model.bak"), DataPath("folders.bak"), stats, folders)
+    If RestoreStagedBackupPair Then Exit Function
+RestoreFailed:
+    DeleteBackupPair
+End Function
+
+Private Sub DeleteBackupPair()
+    On Error Resume Next
+    If Len(Dir$(DataPath("model.bak"))) > 0 Then Kill DataPath("model.bak")
+    If Len(Dir$(DataPath("folders.bak"))) > 0 Then Kill DataPath("folders.bak")
+    On Error GoTo 0
+End Sub
+
+Private Sub CleanupBackupWorkFiles(ByVal includeRollbackPair As Boolean)
+    On Error Resume Next
+    If Len(Dir$(DataPath("model.bak.tmp"))) > 0 Then Kill DataPath("model.bak.tmp")
+    If Len(Dir$(DataPath("folders.bak.tmp"))) > 0 Then Kill DataPath("folders.bak.tmp")
+    If includeRollbackPair Then
+        If Len(Dir$(DataPath("model.bak.old"))) > 0 Then Kill DataPath("model.bak.old")
+        If Len(Dir$(DataPath("folders.bak.old"))) > 0 Then Kill DataPath("folders.bak.old")
+    End If
+    On Error GoTo 0
 End Sub
 
 Public Function HasCompleteModelPair(ByVal modelExists As Boolean, ByVal foldersExist As Boolean) As Boolean
