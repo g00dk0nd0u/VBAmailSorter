@@ -170,10 +170,18 @@ else:
         reconcile_at = fatal_finalize.find("ShouldReconcilePartialDestinations")
         if keep_at < 0 or reconcile_at < keep_at:
             fail("src/modMailSorter.bas: partial reconciliation must be inside interrupted-move recovery")
+        validated_retry_at = fatal_finalize.find("ActiveReviewStateMatches")
+        advertise_retry_at = fatal_finalize.find("ShouldAdvertiseFinalizeRetry")
+        if validated_retry_at < 0 or advertise_retry_at < validated_retry_at:
+            fail("src/modMailSorter.bas: interrupted-move retry must depend on validated active review state")
 
     partial_policy = procedure_body(review_logic, "Function", "ShouldReconcilePartialDestinations")
     if partial_policy is None or not re.search(r"\bNot\s+moveLoopCompleted\b", partial_policy, re.IGNORECASE):
         fail("src/modReviewLogic.bas: partial reconciliation must require an interrupted move phase")
+
+    active_review_match = procedure_body(mail_sorter, "Function", "ActiveReviewStateMatches")
+    if active_review_match is None or "ReadReviewState" not in active_review_match or "ReviewStateMatchesExpected" not in active_review_match:
+        fail("src/modMailSorter.bas: active retry state must use validated ReadReviewState identifiers")
 
     source_item_loops = re.findall(r"(?im)^\s*For\s+index\s*=.*\bsource\.Items\.Count\b", finalize_body)
     if len(source_item_loops) < 2:

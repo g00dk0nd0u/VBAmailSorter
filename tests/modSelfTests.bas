@@ -33,8 +33,11 @@ Public Sub RunAllMailSorterTests()
 End Sub
 
 Private Sub TestFinalizeRecoveryPolicy()
-    Dim affected As Object
+    Dim affected As Object, batchID As String, storeID As String, sourceEntryID As String
+    Dim validState As String, readSucceeded As Boolean
     Set affected = CreateObject("Scripting.Dictionary")
+    validState = "#schema" & vbTab & "1" & vbCrLf & "#batch" & vbTab & "batch-1" & vbCrLf & _
+        "#store" & vbTab & "store-1" & vbCrLf & "#source" & vbTab & "source-1" & vbCrLf
 
     AssertTrue "unresolved prevalidation keeps review state", ShouldKeepFinalizeReviewState(False, False)
     AssertTrue "fatal before first move keeps review state", ShouldKeepFinalizeReviewState(False, False)
@@ -45,8 +48,18 @@ Private Sub TestFinalizeRecoveryPolicy()
     AssertTrue "two moves remain authoritative after fatal failure", MoveRemainsProcessed(True, False)
     AssertTrue "partial fatal keeps review state", ShouldKeepFinalizeReviewState(False, False)
     AssertTrue "partial fatal reconciles successful destinations", ShouldReconcilePartialDestinations(False, affected)
+    AssertTrue "partial destinations reconcile without retry state", ShouldReconcilePartialDestinations(False, affected) And Not ShouldAdvertiseFinalizeRetry(False, False)
     AddAffectedDestination affected, "S|A"
     AssertTrue "duplicate successful destination reconciles once", affected.Count = 2
+
+    readSucceeded = ParseReviewState(validState, batchID, storeID, sourceEntryID)
+    AssertTrue "matching valid review state advertises retry", ShouldAdvertiseFinalizeRetry(False, ReviewStateMatchesExpected(readSucceeded, batchID, storeID, sourceEntryID, "batch-1", "store-1", "source-1"))
+    AssertTrue "missing review state does not advertise retry", Not ShouldAdvertiseFinalizeRetry(False, ReviewStateMatchesExpected(False, vbNullString, vbNullString, vbNullString, "batch-1", "store-1", "source-1"))
+    readSucceeded = ParseReviewState("malformed", batchID, storeID, sourceEntryID)
+    AssertTrue "malformed review state does not advertise retry", Not ShouldAdvertiseFinalizeRetry(False, ReviewStateMatchesExpected(readSucceeded, batchID, storeID, sourceEntryID, "batch-1", "store-1", "source-1"))
+    readSucceeded = ParseReviewState(validState, batchID, storeID, sourceEntryID)
+    AssertTrue "different batch does not advertise retry", Not ShouldAdvertiseFinalizeRetry(False, ReviewStateMatchesExpected(readSucceeded, batchID, storeID, sourceEntryID, "batch-2", "store-1", "source-1"))
+    AssertTrue "different source does not advertise retry", Not ShouldAdvertiseFinalizeRetry(False, ReviewStateMatchesExpected(readSucceeded, batchID, storeID, sourceEntryID, "batch-1", "store-1", "source-2"))
 
     AssertTrue "feedback failure permits completed Finalize", ShouldClearFinalizeReviewState(True)
     AssertTrue "feedback failure requires warning", FinalizeWarningRequired(True, 1)

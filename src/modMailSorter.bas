@@ -52,7 +52,7 @@ Public Sub FinalizeMailSorter()
     Dim source As Object, item As Object, unresolved As Long, moved As Long, kept As Long
     Dim folderKey As String, actionName As String, destination As Object, feedbackMail As clsMailRecord
     Dim index As Long, learningFailures As Long, affectedFolders As Object
-    Dim moveLoopCompleted As Boolean, reviewStateCleared As Boolean
+    Dim moveLoopCompleted As Boolean, reviewStateCleared As Boolean, retryStateAvailable As Boolean
     Dim fatalDescription As String
     On Error GoTo Failed
 
@@ -119,10 +119,15 @@ Failed:
         If ShouldReconcilePartialDestinations(moveLoopCompleted, affectedFolders) Then
             Call ReconcileSuccessfulDestinations(affectedFolders)
         End If
-        If moved > 0 Then
+        retryStateAvailable = ActiveReviewStateMatches(batchID, sourceStoreID, sourceEntryID)
+        If ShouldAdvertiseFinalizeRetry(moveLoopCompleted, retryStateAvailable) And moved > 0 Then
             MsgBox "Finalize stopped after " & CStr(moved) & " messages were moved. The active review batch was kept so you can run Finalize again. Already moved messages will not be moved again.", vbExclamation, MS_APP_NAME
-        Else
+        ElseIf ShouldAdvertiseFinalizeRetry(moveLoopCompleted, retryStateAvailable) Then
             MsgBox "Finalize stopped before any messages were moved. The active review batch was kept so you can run Finalize again.", vbExclamation, MS_APP_NAME
+        ElseIf moved > 0 Then
+            MsgBox "Finalize stopped after " & CStr(moved) & " messages were moved. Those moves were kept, but the review state is no longer available. Run Mail Sorter again for the remaining messages.", vbExclamation, MS_APP_NAME
+        Else
+            MsgBox "Finalize stopped before any messages were moved, and the review state is no longer available. Run Mail Sorter again for the remaining messages.", vbExclamation, MS_APP_NAME
         End If
     ElseIf moveLoopCompleted And Not reviewStateCleared Then
         MsgBox "All message moves completed, but Mail Sorter could not fully clear the review state.", vbExclamation, MS_APP_NAME
@@ -130,6 +135,14 @@ Failed:
         MsgBox "Mail Sorter could not finalize: " & fatalDescription, vbExclamation, MS_APP_NAME
     End If
 End Sub
+
+Private Function ActiveReviewStateMatches(ByVal expectedBatchID As String, ByVal expectedStoreID As String, ByVal expectedSourceEntryID As String) As Boolean
+    Dim actualBatchID As String, actualStoreID As String, actualSourceEntryID As String
+    Dim readSucceeded As Boolean
+    readSucceeded = ReadReviewState(actualBatchID, actualStoreID, actualSourceEntryID)
+    ActiveReviewStateMatches = ReviewStateMatchesExpected(readSucceeded, _
+        actualBatchID, actualStoreID, actualSourceEntryID, expectedBatchID, expectedStoreID, expectedSourceEntryID)
+End Function
 
 Private Function ReconcileSuccessfulDestinations(ByVal affectedFolders As Object) As Boolean
     Dim stats As Object, folders As Object, reconciledStats As Object
