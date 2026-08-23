@@ -64,6 +64,10 @@ Public Function BackupFailurePreservesOldPair(ByVal oldAuthoritativePairValid As
     End If
 End Function
 
+Public Function RollbackPairMustRemain(ByVal rollbackPairValid As Boolean, ByVal authoritativePairValid As Boolean) As Boolean
+    RollbackPairMustRemain = rollbackPairValid And Not authoritativePairValid
+End Function
+
 Public Function ModelFolderKeysResolve(ByVal stats As Object, ByVal folders As Object) As Boolean
     Dim key As Variant, parts() As String
     For Each key In stats.Keys
@@ -176,14 +180,18 @@ End Sub
 
 Private Sub BackupCurrentModel()
     Dim fso As Object, stats As Object, folders As Object, checkedStats As Object, checkedFolders As Object
-    Dim oldStats As Object, oldFolders As Object, hadValidBackup As Boolean
+    Dim oldStats As Object, oldFolders As Object, hadValidBackup As Boolean, authoritativeBackupValid As Boolean
+    Dim preserveRollbackPair As Boolean
     Set fso = CreateObject("Scripting.FileSystemObject")
     On Error GoTo Failed
     CleanupBackupWorkFiles False
     If TryReadValidatedModelPair(DataPath("model.bak.old"), DataPath("folders.bak.old"), oldStats, oldFolders) Then
-        If Not TryReadValidatedModelPair(DataPath("model.bak"), DataPath("folders.bak"), checkedStats, checkedFolders) Then
+        authoritativeBackupValid = TryReadValidatedModelPair(DataPath("model.bak"), DataPath("folders.bak"), checkedStats, checkedFolders)
+        preserveRollbackPair = RollbackPairMustRemain(True, authoritativeBackupValid)
+        If Not authoritativeBackupValid Then
             If Not RestoreStagedBackupPair Then Err.Raise vbObjectError + 220, , "Previous backup rollback could not be restored"
         End If
+        preserveRollbackPair = False
     End If
     CleanupBackupWorkFiles True
 
@@ -202,6 +210,7 @@ Private Sub BackupCurrentModel()
         fso.CopyFile DataPath("model.bak"), DataPath("model.bak.old"), True
         fso.CopyFile DataPath("folders.bak"), DataPath("folders.bak.old"), True
         If Not TryReadValidatedModelPair(DataPath("model.bak.old"), DataPath("folders.bak.old"), oldStats, oldFolders) Then Err.Raise vbObjectError + 216, , "Backup rollback pair validation failed"
+        preserveRollbackPair = True
     Else
         DeleteBackupPair
     End If
@@ -210,19 +219,25 @@ Private Sub BackupCurrentModel()
     fso.CopyFile DataPath("model.bak.tmp"), DataPath("model.bak"), True
     fso.CopyFile DataPath("folders.bak.tmp"), DataPath("folders.bak"), True
     If Not TryReadValidatedModelPair(DataPath("model.bak"), DataPath("folders.bak"), checkedStats, checkedFolders) Then Err.Raise vbObjectError + 217, , "Promoted backup pair validation failed"
+    preserveRollbackPair = False
     CleanupBackupWorkFiles True
     Exit Sub
 
 PromotionFailed:
     If hadValidBackup Then
-        If RestoreStagedBackupPair Then CleanupBackupWorkFiles True Else CleanupBackupWorkFiles False
+        If RestoreStagedBackupPair Then
+            preserveRollbackPair = False
+            CleanupBackupWorkFiles True
+        Else
+            CleanupBackupWorkFiles False
+        End If
     Else
         DeleteBackupPair
         CleanupBackupWorkFiles True
     End If
     Err.Raise vbObjectError + 218, MS_APP_NAME, "Backup promotion failed."
 Failed:
-    CleanupBackupWorkFiles True
+    CleanupBackupWorkFiles Not preserveRollbackPair
     Err.Raise vbObjectError + 219, MS_APP_NAME, "Backup staging failed."
 End Sub
 

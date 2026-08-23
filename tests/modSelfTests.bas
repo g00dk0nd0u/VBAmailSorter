@@ -345,6 +345,10 @@ Private Sub TestSafeModelPair()
     AssertTrue "first promotion failure retains rollback pair", BackupFailurePreservesOldPair(False, True, True)
     AssertTrue "second promotion failure retains rollback pair", BackupFailurePreservesOldPair(False, True, True)
     AssertTrue "successful promotion produces validated pair", CanPromoteBackupCandidate(True, True)
+    AssertTrue "failed startup recovery retains valid rollback pair", RollbackPairMustRemain(True, False)
+    AssertTrue "failed startup recovery is not successful", Not CanPromoteBackupCandidate(False, False)
+    AssertTrue "later startup can retry retained rollback pair", RollbackPairMustRemain(True, False)
+    AssertTrue "restored authoritative pair permits rollback cleanup", Not RollbackPairMustRemain(True, True)
 End Sub
 
 Private Sub TestStaleness()

@@ -276,6 +276,13 @@ else:
         fail("src/modDataStore.bas: staged pair must be fully validated before promotion")
     if "PromotionFailed:" not in backup_current or "RestoreStagedBackupPair" not in backup_current:
         fail("src/modDataStore.bas: partial backup promotion must restore the old pair")
+    failed_handler = re.search(r"(?is)^\s*Failed:\s*(.*)\Z", backup_current, re.MULTILINE)
+    if failed_handler is None:
+        fail("src/modDataStore.bas: BackupCurrentModel must handle staging/recovery failures")
+    elif re.search(r"CleanupBackupWorkFiles\s+True\b", failed_handler.group(1), re.IGNORECASE):
+        fail("src/modDataStore.bas: generic failure cleanup must not unconditionally delete the rollback pair")
+    if "preserveRollbackPair" not in backup_current or "RollbackPairMustRemain" not in backup_current:
+        fail("src/modDataStore.bas: unresolved startup recovery must retain the validated rollback pair")
 
 read_model = procedure_body(data_store, "Function", "ReadModel")
 if read_model is None:
