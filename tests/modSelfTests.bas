@@ -20,6 +20,8 @@ Public Sub RunAllMailSorterTests()
     TestScoring
     TestCandidates
     TestAmbiguousConfidence
+    TestPredictorV2Regressions
+    TestModelBinding
     TestFinalizeDecisions
     TestReviewStateValidation
     TestLightweightLearningDecisions
@@ -197,7 +199,7 @@ Private Sub TestRecipientFeatures()
     Set unknownMail = SampleMail(): unknownMail.SenderAddress = "unknown@example.net"
     unknownMail.Subject = "unrelated": unknownMail.ConversationTopic = "unrelated": unknownMail.ToText = "shared@example.com"
     Set prediction = PredictMail(unknownMail, index)
-    AssertTrue "recipient-only prediction", prediction.Count = 1 And prediction.FirstKey = "store|team"
+    AssertTrue "recipient-only prediction rejected", prediction.Count = 0 And prediction.DecisionReason = "no-content"
 End Sub
 
 Private Sub TestAggregation()
@@ -232,7 +234,7 @@ Private Sub TestPriorRequiresMeaningfulEvidence()
     mail.SenderAddress = "known@example.com"
     stats("sender" & vbTab & "known@example.com" & vbTab & "S|Frequent") = 5#
     Set index = BuildFeatureIndex(stats, folders): Set prediction = PredictMail(mail, index)
-    AssertTrue "prior plus sender allows candidate", prediction.Count = 1 And prediction.FirstKey = "S|Frequent"
+    AssertTrue "prior plus sender still needs content", prediction.Count = 0
     mail.SenderAddress = "unrelated@example.net": mail.Subject = "unrelated subject"
     Set prediction = PredictMail(mail, index)
     AssertTrue "unrelated mail ignores frequent-folder prior", prediction.Count = 0
@@ -253,7 +255,7 @@ Private Sub TestBoundedSubjectEvidence()
     AssertTrue "one Japanese history is not near-certain from n-grams", prediction.Count = 0
     For i = 2 To 8: AddMailFeatures stats, trainingMail, "S|Japanese", 1#: Next
     Set index = BuildFeatureIndex(stats, folders): Set prediction = PredictMail(incomingMail, index)
-    AssertTrue "independent Japanese histories increase confidence", prediction.Count = 1 And CDbl(prediction.Scores(1)) >= MS_MIN_CONFIDENCE
+    AssertTrue "independent Japanese histories increase confidence", prediction.Count = 1 And CDbl(prediction.Scores(1)) >= MS_MIN_SCORE
     Set stats = CreateObject("Scripting.Dictionary")
     trainingMail.Subject = "RFI-012": incomingMail.Subject = "RE: RFI-012"
     For i = 1 To 4: AddMailFeatures stats, trainingMail, "S|Japanese", 1#: Next
@@ -267,24 +269,57 @@ Private Sub TestScoring()
 End Sub
 
 Private Sub TestCandidates()
-    Dim raw As Object, support As Object, p As clsPrediction
-    Set raw = CreateObject("Scripting.Dictionary"): Set support = CreateObject("Scripting.Dictionary")
-    raw("A") = 90#: support("A") = 20#: raw("B") = 8#: support("B") = 20#: raw("C") = 2#: support("C") = 20#
-    Set p = RankCandidates(raw, support)
+    Dim content As Object, people As Object, prior As Object, p As clsPrediction
+    Set content = CreateObject("Scripting.Dictionary"): Set people = CreateObject("Scripting.Dictionary"): Set prior = CreateObject("Scripting.Dictionary")
+    content("A") = 8#: content("B") = 3#: content("C") = 2#
+    Set p = RankEvidence(content, people, prior)
     AssertTrue "threshold and ordering", p.Count = 1 And p.FirstKey = "A"
-    raw("B") = 85#: raw("C") = 1#: Set p = RankCandidates(raw, support)
+    content("B") = 6#: content("C") = 1#: Set p = RankEvidence(content, people, prior)
     AssertTrue "one candidate only", p.Count = 1 And p.FirstKey = "A"
 End Sub
 
 Private Sub TestAmbiguousConfidence()
-    Dim raw As Object, support As Object, prediction As clsPrediction
-    Set raw = CreateObject("Scripting.Dictionary"): Set support = CreateObject("Scripting.Dictionary")
-    raw("A") = 1#: raw("B") = 0.9: support("A") = 0.5: support("B") = 0.5
-    Set prediction = RankCandidates(raw, support)
+    Dim content As Object, people As Object, prior As Object, prediction As clsPrediction
+    Set content = CreateObject("Scripting.Dictionary"): Set people = CreateObject("Scripting.Dictionary"): Set prior = CreateObject("Scripting.Dictionary")
+    content("A") = 2#: content("B") = 1.9
+    Set prediction = RankEvidence(content, people, prior)
     AssertTrue "weak ambiguous evidence has no recommendation", prediction.Count = 0
-    support("A") = 3#: support("B") = 3#: raw("B") = 1#
-    Set prediction = RankCandidates(raw, support)
-    AssertTrue "equal strong evidence still returns one candidate", prediction.Count = 1
+    content("A") = 6#: content("B") = 5.5
+    Set prediction = RankEvidence(content, people, prior)
+    AssertTrue "equal strong evidence is ambiguous", prediction.Count = 0 And prediction.DecisionReason = "ambiguous"
+End Sub
+
+Private Sub TestPredictorV2Regressions()
+    Dim content As Object, people As Object, prior As Object, prediction As clsPrediction
+    Dim stats As Object, folders As Object, index As Object, training As clsMailRecord, incoming As clsMailRecord, i As Long
+    Set content = CreateObject("Scripting.Dictionary"): Set people = CreateObject("Scripting.Dictionary"): Set prior = CreateObject("Scripting.Dictionary")
+    content("A") = 7#: people("A") = 0.2: people("B") = 100#: prior("B") = 100#
+    Set prediction = RankEvidence(content, people, prior)
+    AssertTrue "subject evidence beats many people matches", prediction.Count = 1 And prediction.FirstKey = "A"
+    AssertTrue "people family is capped", prediction.PeopleContribution <= MS_PEOPLE_CAP
+
+    Set content = CreateObject("Scripting.Dictionary"): content("A") = MS_MIN_CONTENT
+    Set prediction = RankEvidence(content, people, prior)
+    AssertTrue "weak first place rejected", prediction.Count = 0 And prediction.DecisionReason = "weak"
+    content("A") = 6#: content("B") = 5.5
+    Set prediction = RankEvidence(content, people, prior)
+    AssertTrue "close first and second rejected", prediction.Count = 0 And prediction.DecisionReason = "ambiguous"
+
+    Set stats = CreateObject("Scripting.Dictionary"): Set folders = CreateObject("Scripting.Dictionary")
+    folders("S|Thread") = "Thread": Set training = EmptyMail()
+    training.Subject = "Mayer Brown": training.ConversationTopic = "Mayer Brown": training.SenderAddress = "first@example.com"
+    For i = 1 To 4: AddMailFeatures stats, training, "S|Thread", 1#: Next
+    Set index = BuildFeatureIndex(stats, folders): Set incoming = EmptyMail()
+    incoming.Subject = "RE: Mayer Brown": incoming.ConversationTopic = "Mayer Brown": incoming.SenderAddress = "second@example.com"
+    Set prediction = PredictMail(incoming, index)
+    AssertTrue "same thread subject survives sender change", prediction.Count = 1 And prediction.FirstKey = "S|Thread"
+End Sub
+
+Private Sub TestModelBinding()
+    AssertTrue "matching fresh model metadata accepted", ModelMetadataMatches(#1/1/2026#, "Store-A", "Inbox-A", MS_PREDICTOR_VERSION, "Store-A", "Inbox-A", #1/2/2026#)
+    AssertTrue "different source store rejected", Not ModelMetadataMatches(#1/1/2026#, "Store-A", "Inbox-A", MS_PREDICTOR_VERSION, "Store-B", "Inbox-A", #1/2/2026#)
+    AssertTrue "different source entry rejected", Not ModelMetadataMatches(#1/1/2026#, "Store-A", "Inbox-A", MS_PREDICTOR_VERSION, "Store-A", "Inbox-B", #1/2/2026#)
+    AssertTrue "different predictor version rejected", Not ModelMetadataMatches(#1/1/2026#, "Store-A", "Inbox-A", "old", "Store-A", "Inbox-A", #1/2/2026#)
 End Sub
 
 Private Sub TestFinalizeDecisions()

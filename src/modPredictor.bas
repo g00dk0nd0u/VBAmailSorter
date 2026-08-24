@@ -4,6 +4,7 @@ Option Explicit
 Public Sub AddMailFeatures(ByVal stats As Object, ByVal mail As clsMailRecord, ByVal destinationKey As String, ByVal weight As Double)
     Dim value As Variant
     AddStat stats, "prior", "*", destinationKey, weight
+    AddStat stats, "subject", NormalizeSubject(mail.Subject), destinationKey, weight
     AddStat stats, "topic", NormalizeSubject(mail.ConversationTopic), destinationKey, weight
     AddStat stats, "sender", NormalizeAddress(mail.SenderAddress), destinationKey, weight
     For Each value In RecipientTokens(mail.ToText)
@@ -61,7 +62,7 @@ End Function
 
 Private Function IsKnownFeature(ByVal feature As String) As Boolean
     Select Case feature
-        Case "prior", "topic", "sender", "to", "cc", "tolist", "cclist", "token": IsKnownFeature = True
+        Case "prior", "subject", "topic", "sender", "to", "cc", "tolist", "cclist", "token": IsKnownFeature = True
     End Select
 End Function
 
@@ -69,6 +70,7 @@ Public Function MailFeatureKeys(ByVal mail As clsMailRecord) As Collection
     Dim result As New Collection, seen As Object, value As Variant
     Set seen = CreateObject("Scripting.Dictionary")
     AddFeatureKey result, seen, "prior", "*"
+    AddFeatureKey result, seen, "subject", NormalizeSubject(mail.Subject)
     AddFeatureKey result, seen, "topic", NormalizeSubject(mail.ConversationTopic)
     AddFeatureKey result, seen, "sender", NormalizeAddress(mail.SenderAddress)
     For Each value In RecipientTokens(mail.ToText): AddFeatureKey result, seen, "to", CStr(value): Next
@@ -87,86 +89,95 @@ Private Sub AddFeatureKey(ByVal result As Collection, ByVal seen As Object, ByVa
 End Sub
 
 Public Function PredictMail(ByVal mail As clsMailRecord, ByVal index As Object) As clsPrediction
-    Dim raw As Object, support As Object, featureKey As Variant
-    Dim destinations As Object, folderKey As Variant, feature As String
-    Dim contribution As Double, weights As Object
-    Dim tokenTotals As Object, tokenMatches As Object, priorCounts As Object
-    Set raw = CreateObject("Scripting.Dictionary"): Set support = CreateObject("Scripting.Dictionary")
-    Set tokenTotals = CreateObject("Scripting.Dictionary"): Set tokenMatches = CreateObject("Scripting.Dictionary")
-    Set priorCounts = CreateObject("Scripting.Dictionary"): Set weights = FeatureWeights()
+    Dim content As Object, people As Object, prior As Object, featureKey As Variant
+    Dim destinations As Object, folderKey As Variant, feature As String, family As String
+    Dim contribution As Double, tokenEvidence As Object, tokenMatches As Object
+    Set content = CreateObject("Scripting.Dictionary")
+    Set people = CreateObject("Scripting.Dictionary")
+    Set prior = CreateObject("Scripting.Dictionary")
+    Set tokenEvidence = CreateObject("Scripting.Dictionary")
+    Set tokenMatches = CreateObject("Scripting.Dictionary")
     For Each featureKey In MailFeatureKeys(mail)
         If index.Exists(CStr(featureKey)) Then
             feature = Left$(CStr(featureKey), InStr(CStr(featureKey), vbTab) - 1)
             Set destinations = index(CStr(featureKey))
             For Each folderKey In destinations.Keys
-                If feature = "prior" Then
-                    priorCounts(CStr(folderKey)) = CDbl(destinations(folderKey))
-                ElseIf feature = "token" Then
-                    AddNumber tokenTotals, CStr(folderKey), CDbl(destinations(folderKey))
+                If feature = "token" Then
+                    AddNumber tokenEvidence, CStr(folderKey), SupportShrink(CDbl(destinations(folderKey)))
                     AddNumber tokenMatches, CStr(folderKey), 1#
                 Else
-                    contribution = CDbl(destinations(folderKey)) * CDbl(weights(feature))
-                    AddNumber raw, CStr(folderKey), contribution
-                    AddNumber support, CStr(folderKey), CDbl(destinations(folderKey))
+                    contribution = FeatureWeight(feature) * SupportShrink(CDbl(destinations(folderKey)))
+                    family = FeatureFamily(feature)
+                    If family = "content" Then AddNumber content, CStr(folderKey), contribution
+                    If family = "people" Then AddNumber people, CStr(folderKey), contribution
+                    If family = "prior" Then AddNumber prior, CStr(folderKey), contribution
                 End If
             Next
         End If
     Next
-    AddNormalizedTokenEvidence raw, support, tokenTotals, tokenMatches, CDbl(weights("token"))
-    AddBoundedPriorBoost raw, priorCounts, CDbl(weights("prior"))
-    Set PredictMail = RankCandidates(raw, support)
+    AddTokenEvidence content, tokenEvidence, tokenMatches
+    Set PredictMail = RankEvidence(content, people, prior)
 End Function
 
-Private Sub AddNormalizedTokenEvidence(ByVal raw As Object, ByVal support As Object, ByVal totals As Object, ByVal matches As Object, ByVal tokenWeight As Double)
-    Dim folderKey As Variant, normalizedSupport As Double
-    For Each folderKey In totals.Keys
-        normalizedSupport = CDbl(totals(folderKey)) / CDbl(matches(folderKey))
-        AddNumber raw, CStr(folderKey), normalizedSupport * tokenWeight
-        AddNumber support, CStr(folderKey), normalizedSupport
+Private Sub AddTokenEvidence(ByVal content As Object, ByVal tokenEvidence As Object, ByVal tokenMatches As Object)
+    Dim key As Variant
+    For Each key In tokenEvidence.Keys
+        AddNumber content, CStr(key), (CDbl(tokenEvidence(key)) / CDbl(tokenMatches(key))) * MS_TOKEN_WEIGHT
     Next
 End Sub
 
-Private Sub AddBoundedPriorBoost(ByVal raw As Object, ByVal priorCounts As Object, ByVal maximumBoost As Double)
-    Dim folderKey As Variant, maximum As Double
-    For Each folderKey In priorCounts.Keys
-        If CDbl(priorCounts(folderKey)) > maximum Then maximum = CDbl(priorCounts(folderKey))
-    Next
-    If maximum <= 0 Then Exit Sub
-    For Each folderKey In priorCounts.Keys
-        AddNumber raw, CStr(folderKey), (CDbl(priorCounts(folderKey)) / maximum) * maximumBoost
-    Next
-End Sub
+Private Function FeatureFamily(ByVal feature As String) As String
+    If feature = "subject" Then FeatureFamily = "content": Exit Function
+    If feature = "topic" Then FeatureFamily = "content": Exit Function
+    If feature = "token" Then FeatureFamily = "content": Exit Function
+    If feature = "prior" Then FeatureFamily = "prior" Else FeatureFamily = "people"
+End Function
 
-Private Function FeatureWeights() As Object
-    Dim d As Object: Set d = CreateObject("Scripting.Dictionary")
-    d("topic") = 5#: d("sender") = 3.5: d("to") = 3#: d("token") = 2#
-    d("cc") = 1#: d("tolist") = 0.5: d("cclist") = 0.2: d("prior") = 0.35
-    Set FeatureWeights = d
+Private Function FeatureWeight(ByVal feature As String) As Double
+    Select Case feature
+        Case "subject": FeatureWeight = MS_EXACT_WEIGHT
+        Case "topic": FeatureWeight = MS_TOPIC_WEIGHT
+        Case "token": FeatureWeight = MS_TOKEN_WEIGHT
+        Case "sender": FeatureWeight = 1.2
+        Case "to", "cc": FeatureWeight = 0.45
+        Case "tolist", "cclist": FeatureWeight = 0.3
+        Case "prior": FeatureWeight = MS_PRIOR_CAP
+    End Select
 End Function
 
 Private Sub AddNumber(ByVal values As Object, ByVal key As String, ByVal amount As Double)
     If values.Exists(key) Then values(key) = CDbl(values(key)) + amount Else values.Add key, amount
 End Sub
 
-Public Function RankCandidates(ByVal raw As Object, ByVal support As Object) As clsPrediction
-    Dim result As New clsPrediction, key As Variant, score As Double, maximum As Double
-    Dim bestKey As String, best As Double
-    For Each key In raw.Keys
-        If support.Exists(CStr(key)) Then
-            If CDbl(support(key)) > 0 And CDbl(raw(key)) > maximum Then maximum = CDbl(raw(key))
+Public Function RankEvidence(ByVal content As Object, ByVal people As Object, ByVal prior As Object) As clsPrediction
+    Dim result As New clsPrediction, key As Variant, score As Double, bestKey As String
+    Dim c As Double, p As Double, r As Double
+    result.DecisionReason = "no-content"
+    For Each key In content.Keys
+        c = BoundedValue(CDbl(content(key)), MS_CONTENT_CAP)
+        p = DictionaryValue(people, CStr(key)): If p > MS_PEOPLE_CAP Then p = MS_PEOPLE_CAP
+        r = DictionaryValue(prior, CStr(key)): If r > MS_PRIOR_CAP Then r = MS_PRIOR_CAP
+        score = c + p + r
+        If score > result.BestScore Then
+            result.SecondScore = result.BestScore: result.BestScore = score: bestKey = CStr(key)
+            result.ContentContribution = c: result.PeopleContribution = p: result.PriorContribution = r
+        ElseIf score > result.SecondScore Then
+            result.SecondScore = score
         End If
     Next
-    If maximum <= 0 Then Set RankCandidates = result: Exit Function
-    For Each key In raw.Keys
-        If support.Exists(CStr(key)) Then
-            If CDbl(support(key)) > 0 Then
-                score = ((CDbl(raw(key)) + 0.25) / (maximum + 0.25)) * SupportShrink(CDbl(support(key)))
-                If score > best Then
-                    best = score: bestKey = CStr(key)
-                End If
-            End If
-        End If
-    Next
-    If best >= MS_MIN_CONFIDENCE Then result.AddCandidate bestKey, best
-    Set RankCandidates = result
+    If result.ContentContribution < MS_MIN_CONTENT Then Set RankEvidence = result: Exit Function
+    If result.BestScore < MS_MIN_SCORE Then result.DecisionReason = "weak": Set RankEvidence = result: Exit Function
+    If result.SecondScore > 0 Then
+        If result.BestScore - result.SecondScore < MS_MIN_MARGIN Then result.DecisionReason = "ambiguous": Set RankEvidence = result: Exit Function
+    End If
+    result.DecisionReason = "candidate": result.AddCandidate bestKey, result.BestScore
+    Set RankEvidence = result
+End Function
+
+Private Function DictionaryValue(ByVal values As Object, ByVal key As String) As Double
+    If values.Exists(key) Then DictionaryValue = CDbl(values(key))
+End Function
+
+Private Function BoundedValue(ByVal value As Double, ByVal maximum As Double) As Double
+    If value > maximum Then BoundedValue = maximum Else BoundedValue = value
 End Function

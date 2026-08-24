@@ -17,8 +17,9 @@ Public Function DataPath(ByVal fileName As String) As String
     DataPath = DataDirectory() & "\" & fileName
 End Function
 
-Public Function ReadModel(ByRef stats As Object, ByRef folders As Object) As Boolean
+Public Function ReadModel(ByRef stats As Object, ByRef folders As Object, Optional ByRef restoredBackup As Boolean = False) As Boolean
     Dim fso As Object
+    restoredBackup = False
     If TryReadValidatedModelPair(DataPath("model.tsv"), DataPath("folders.tsv"), stats, folders) Then
         ReadModel = True
         Exit Function
@@ -27,6 +28,7 @@ Public Function ReadModel(ByRef stats As Object, ByRef folders As Object) As Boo
         Set fso = CreateObject("Scripting.FileSystemObject")
         fso.CopyFile DataPath("model.bak"), DataPath("model.tsv"), True
         fso.CopyFile DataPath("folders.bak"), DataPath("folders.tsv"), True
+        restoredBackup = True
         ReadModel = True
     End If
 End Function
@@ -154,7 +156,7 @@ Private Function ReadPairID(ByVal path As String) As String
 Nope:
 End Function
 
-Public Sub SafeWriteModel(ByVal stats As Object, ByVal folders As Object, Optional ByVal updateRefreshTime As Boolean = True)
+Public Sub SafeWriteModel(ByVal stats As Object, ByVal folders As Object, Optional ByVal updateRefreshTime As Boolean = True, Optional ByVal sourceStoreID As String = "", Optional ByVal sourceEntryID As String = "")
     Dim checkedStats As Object, checkedFolders As Object, pairID As String
     EnsureDataDirectory
     pairID = Format$(Now, "yyyymmddhhnnss") & CStr(CLng(Timer * 100))
@@ -166,7 +168,7 @@ Public Sub SafeWriteModel(ByVal stats As Object, ByVal folders As Object, Option
     On Error GoTo RollBack
     ReplaceFile DataPath("model.tmp"), DataPath("model.tsv")
     ReplaceFile DataPath("folders.tmp"), DataPath("folders.tsv")
-    If updateRefreshTime Then WriteState Now
+    If updateRefreshTime Then WriteState Now, sourceStoreID, sourceEntryID, MS_PREDICTOR_VERSION
     Exit Sub
 RollBack:
     RestoreModelBackup
@@ -316,23 +318,82 @@ Private Sub ReplaceFile(ByVal source As String, ByVal target As String)
     Name source As target
 End Sub
 
-Public Sub WriteState(ByVal refreshedAt As Date)
+Public Sub WriteState(ByVal refreshedAt As Date, ByVal sourceStoreID As String, ByVal sourceEntryID As String, ByVal predictorVersion As String)
     Dim stream As Object
     Set stream = CreateObject("Scripting.FileSystemObject").CreateTextFile(DataPath("state.tsv"), True, True)
     stream.WriteLine "model_refreshed" & vbTab & Format$(refreshedAt, "yyyy-mm-dd hh:nn:ss")
+    stream.WriteLine "source_store_id" & vbTab & SanitizeField(sourceStoreID)
+    stream.WriteLine "source_entry_id" & vbTab & SanitizeField(sourceEntryID)
+    stream.WriteLine "predictor_version" & vbTab & SanitizeField(predictorVersion)
     stream.Close
 End Sub
 
 Public Function ModelRefreshedAt() As Date
-    Dim stream As Object, line As String, p() As String
+    Dim refreshedAt As Date, sourceStoreID As String, sourceEntryID As String, predictorVersion As String
+    If ReadModelState(refreshedAt, sourceStoreID, sourceEntryID, predictorVersion) Then ModelRefreshedAt = refreshedAt
+End Function
+
+Public Function ModelMatchesSource(ByVal expectedStoreID As String, ByVal expectedEntryID As String, ByVal atTime As Date) As Boolean
+    Dim refreshedAt As Date, sourceStoreID As String, sourceEntryID As String, predictorVersion As String
+    If Not ReadModelState(refreshedAt, sourceStoreID, sourceEntryID, predictorVersion) Then Exit Function
+    ModelMatchesSource = ModelMetadataMatches(refreshedAt, sourceStoreID, sourceEntryID, predictorVersion, expectedStoreID, expectedEntryID, atTime)
+End Function
+
+Public Function ModelMetadataMatches(ByVal refreshedAt As Date, ByVal sourceStoreID As String, ByVal sourceEntryID As String, ByVal predictorVersion As String, ByVal expectedStoreID As String, ByVal expectedEntryID As String, ByVal atTime As Date) As Boolean
+    If ModelIsStale(refreshedAt, atTime) Then Exit Function
+    If sourceStoreID <> expectedStoreID Then Exit Function
+    If sourceEntryID <> expectedEntryID Then Exit Function
+    If predictorVersion <> MS_PREDICTOR_VERSION Then Exit Function
+    ModelMetadataMatches = True
+End Function
+
+Public Function ReadModelState(ByRef refreshedAt As Date, ByRef sourceStoreID As String, ByRef sourceEntryID As String, ByRef predictorVersion As String) As Boolean
+    Dim stream As Object, line As String, p() As String, seen As Object
     On Error GoTo Nope
     If Len(Dir$(DataPath("state.tsv"))) = 0 Then Exit Function
+    Set seen = CreateObject("Scripting.Dictionary")
     Set stream = CreateObject("Scripting.FileSystemObject").OpenTextFile(DataPath("state.tsv"), 1, False, -1)
-    If Not stream.AtEndOfStream Then line = stream.ReadLine
-    stream.Close: p = Split(line, vbTab)
-    If UBound(p) = 1 And IsDate(p(1)) Then ModelRefreshedAt = CDate(p(1))
+    Do While Not stream.AtEndOfStream
+        line = stream.ReadLine: p = Split(line, vbTab)
+        If UBound(p) <> 1 Then GoTo Nope
+        If seen.Exists(p(0)) Then GoTo Nope
+        seen.Add p(0), True
+        Select Case p(0)
+            Case "model_refreshed": If IsDate(p(1)) Then refreshedAt = CDate(p(1)) Else GoTo Nope
+            Case "source_store_id": sourceStoreID = p(1)
+            Case "source_entry_id": sourceEntryID = p(1)
+            Case "predictor_version": predictorVersion = p(1)
+            Case Else: GoTo Nope
+        End Select
+    Loop
+    stream.Close
+    If refreshedAt = 0 Then Exit Function
+    If Len(sourceStoreID) = 0 Then Exit Function
+    If Len(sourceEntryID) = 0 Then Exit Function
+    If Len(predictorVersion) = 0 Then Exit Function
+    ReadModelState = True
 Nope:
+    On Error Resume Next: stream.Close
 End Function
+
+Public Sub StartDecisionTrace()
+    Dim stream As Object
+    On Error GoTo Failed
+    Set stream = CreateObject("Scripting.FileSystemObject").CreateTextFile(DataPath("decision_trace.tsv"), True, True)
+    stream.WriteLine "EntryID" & vbTab & "predicted_folder" & vbTab & "best_score" & vbTab & "second_score" & vbTab & "content" & vbTab & "people" & vbTab & "prior" & vbTab & "decision_reason"
+    stream.Close
+Failed:
+End Sub
+
+Public Sub AppendDecisionTrace(ByVal mail As clsMailRecord, ByVal predictedFolder As String)
+    Dim stream As Object, p As clsPrediction
+    On Error GoTo Failed
+    Set p = mail.Prediction
+    Set stream = CreateObject("Scripting.FileSystemObject").OpenTextFile(DataPath("decision_trace.tsv"), 8, True, -1)
+    stream.WriteLine SanitizeField(mail.EntryID) & vbTab & SanitizeField(predictedFolder) & vbTab & CStr(p.BestScore) & vbTab & CStr(p.SecondScore) & vbTab & CStr(p.ContentContribution) & vbTab & CStr(p.PeopleContribution) & vbTab & CStr(p.PriorContribution) & vbTab & p.DecisionReason
+    stream.Close
+Failed:
+End Sub
 
 Public Function ModelIsStale(ByVal refreshedAt As Date, ByVal atTime As Date) As Boolean
     If refreshedAt = 0 Then ModelIsStale = True Else ModelIsStale = (DateDiff("n", refreshedAt, atTime) >= MS_REFRESH_HOURS * 60#)

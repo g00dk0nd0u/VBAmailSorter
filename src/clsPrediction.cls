@@ -11,6 +11,12 @@ Option Explicit
 
 Public FolderKeys As Collection
 Public Scores As Collection
+Public BestScore As Double
+Public SecondScore As Double
+Public ContentContribution As Double
+Public PeopleContribution As Double
+Public PriorContribution As Double
+Public DecisionReason As String
 
 Private Sub Class_Initialize()
     Set FolderKeys = New Collection
