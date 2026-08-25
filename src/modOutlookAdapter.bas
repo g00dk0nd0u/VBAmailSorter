@@ -41,6 +41,13 @@ Public Sub WritePredictionProperties(ByVal item As Object, ByVal batchID As Stri
     item.Save
 End Sub
 
+Public Function PredictionPropertiesMatch(ByVal item As Object, ByVal batchID As String, ByVal folderKey As String, ByVal displayValue As String) As Boolean
+    If ItemPropertyText(item, MS_PROP_BATCH_ID) <> batchID Then Exit Function
+    If ItemPropertyText(item, MS_PROP_FOLDER_KEY) <> folderKey Then Exit Function
+    If ItemPropertyText(item, MS_PROP_DESTINATION) <> displayValue Then Exit Function
+    PredictionPropertiesMatch = True
+End Function
+
 Public Function ItemPropertyText(ByVal item As Object, ByVal propertyName As String) As String
     Dim property As Object
     Set property = item.UserProperties.Find(propertyName, True)

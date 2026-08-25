@@ -3,25 +3,33 @@ Option Explicit
 
 Public Sub RunMailSorter()
     Dim source As Object, mails As Collection, stats As Object, folders As Object, featureIndex As Object
-    Dim mail As clsMailRecord, item As Object, labels As Object, batchID As String, folderKey As String
+    Dim mail As clsMailRecord, item As Object, labels As Object, batchID As String, folderKey As String, displayValue As String
     Dim preparationStarted As Boolean, allItemsPrepared As Boolean, reviewViewReady As Boolean
+    Dim modelLoaded As Boolean, restoredBackup As Boolean
     On Error GoTo Failed
 
     Set source = ActiveSourceFolder()
     If source Is Nothing Then Exit Sub
 
-    If ModelIsStale(ModelRefreshedAt(), Now) Then
+    If Not ModelMatchesSource(source.StoreID, source.EntryID, Now) Then
         If Not BuildModel(source, stats, folders) Then Err.Raise vbObjectError + 100, , "Model refresh failed; existing model was not replaced."
-        SafeWriteModel stats, folders
-    ElseIf Not ReadModel(stats, folders) Then
-        If Not BuildModel(source, stats, folders) Then Err.Raise vbObjectError + 101, , "Initial model build failed."
-        SafeWriteModel stats, folders
+        SafeWriteModel stats, folders, True, source.StoreID, source.EntryID
+    Else
+        modelLoaded = ReadModel(stats, folders, restoredBackup)
+        If Not modelLoaded Then
+            If Not BuildModel(source, stats, folders) Then Err.Raise vbObjectError + 101, , "Initial model build failed."
+            SafeWriteModel stats, folders, True, source.StoreID, source.EntryID
+        ElseIf restoredBackup Then
+            If Not BuildModel(source, stats, folders) Then Err.Raise vbObjectError + 102, , "Recovered model metadata could not be verified."
+            SafeWriteModel stats, folders, True, source.StoreID, source.EntryID
+        End If
     End If
 
     Set mails = ReadAllMailMetadata(source)
     Set featureIndex = BuildFeatureIndex(stats, folders)
     Set labels = BuildFolderLabels(folders)
     batchID = NewBatchID()
+    StartDecisionTrace
 
     EnsureDestinationFolderField source
     ClearReviewState
@@ -30,8 +38,11 @@ Public Sub RunMailSorter()
     For Each mail In mails
         Set mail.Prediction = PredictMail(mail, featureIndex)
         folderKey = mail.Prediction.FirstKey
+        displayValue = PredictionLabel(folderKey, labels)
         Set item = GetMailItemByIDs(mail.EntryID, mail.StoreID)
-        WritePredictionProperties item, batchID, folderKey, PredictionLabel(folderKey, labels)
+        WritePredictionProperties item, batchID, folderKey, displayValue
+        If Not PredictionPropertiesMatch(item, batchID, folderKey, displayValue) Then Err.Raise vbObjectError + 127, , "Prediction property verification failed."
+        AppendDecisionTrace mail, displayValue
     Next
 
     allItemsPrepared = True
