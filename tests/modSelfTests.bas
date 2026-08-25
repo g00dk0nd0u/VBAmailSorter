@@ -293,17 +293,31 @@ Private Sub TestPredictorV2Regressions()
     Dim content As Object, people As Object, prior As Object, prediction As clsPrediction
     Dim stats As Object, folders As Object, index As Object, training As clsMailRecord, incoming As clsMailRecord, i As Long
     Set content = CreateObject("Scripting.Dictionary"): Set people = CreateObject("Scripting.Dictionary"): Set prior = CreateObject("Scripting.Dictionary")
-    content("A") = 7#: people("A") = 0.2: people("B") = 100#: prior("B") = 100#
-    Set prediction = RankEvidence(content, people, prior)
-    AssertTrue "subject evidence beats many people matches", prediction.Count = 1 And prediction.FirstKey = "A"
+    content("A") = 7#: content("B") = 5.5: people("A") = 0.2
+    For i = 1 To 4
+        people("B") = 10# ^ i
+        Set prediction = RankEvidence(content, people, prior)
+        AssertTrue "stronger content survives growing people history", prediction.Count = 1 And prediction.FirstKey = "A"
+    Next
     AssertTrue "people family is capped", prediction.PeopleContribution <= MS_PEOPLE_CAP
 
-    Set content = CreateObject("Scripting.Dictionary"): content("A") = MS_MIN_CONTENT
+    Set content = CreateObject("Scripting.Dictionary"): Set people = CreateObject("Scripting.Dictionary"): Set prior = CreateObject("Scripting.Dictionary")
+    content("A") = MS_MIN_CONTENT
     Set prediction = RankEvidence(content, people, prior)
     AssertTrue "weak first place rejected", prediction.Count = 0 And prediction.DecisionReason = "weak"
+    Set content = CreateObject("Scripting.Dictionary"): Set people = CreateObject("Scripting.Dictionary"): Set prior = CreateObject("Scripting.Dictionary")
     content("A") = 6#: content("B") = 5.5
     Set prediction = RankEvidence(content, people, prior)
     AssertTrue "close first and second rejected", prediction.Count = 0 And prediction.DecisionReason = "ambiguous"
+
+    Set stats = CreateObject("Scripting.Dictionary"): Set folders = CreateObject("Scripting.Dictionary")
+    folders("S|Single") = "Single": Set training = EmptyMail()
+    training.Subject = "Project Alpha": training.ConversationTopic = "Project Alpha"
+    AddMailFeatures stats, training, "S|Single", 1#
+    Set index = BuildFeatureIndex(stats, folders): Set incoming = EmptyMail()
+    incoming.Subject = "RE: Project Alpha": incoming.ConversationTopic = "Project Alpha"
+    Set prediction = PredictMail(incoming, index)
+    AssertTrue "same subject and topic history is not double counted", prediction.Count = 0 And prediction.ContentContribution < MS_MIN_CONTENT
 
     Set stats = CreateObject("Scripting.Dictionary"): Set folders = CreateObject("Scripting.Dictionary")
     folders("S|Thread") = "Thread": Set training = EmptyMail()
@@ -320,6 +334,9 @@ Private Sub TestModelBinding()
     AssertTrue "different source store rejected", Not ModelMetadataMatches(#1/1/2026#, "Store-A", "Inbox-A", MS_PREDICTOR_VERSION, "Store-B", "Inbox-A", #1/2/2026#)
     AssertTrue "different source entry rejected", Not ModelMetadataMatches(#1/1/2026#, "Store-A", "Inbox-A", MS_PREDICTOR_VERSION, "Store-A", "Inbox-B", #1/2/2026#)
     AssertTrue "different predictor version rejected", Not ModelMetadataMatches(#1/1/2026#, "Store-A", "Inbox-A", "old", "Store-A", "Inbox-A", #1/2/2026#)
+    AssertTrue "stale model metadata rejected", Not ModelMetadataMatches(#1/1/2026#, "Store-A", "Inbox-A", MS_PREDICTOR_VERSION, "Store-A", "Inbox-A", #1/4/2026#)
+    AssertTrue "empty source store rejected", Not ModelMetadataMatches(#1/1/2026#, vbNullString, "Inbox-A", MS_PREDICTOR_VERSION, "Store-A", "Inbox-A", #1/2/2026#)
+    AssertTrue "empty source entry rejected", Not ModelMetadataMatches(#1/1/2026#, "Store-A", vbNullString, MS_PREDICTOR_VERSION, "Store-A", "Inbox-A", #1/2/2026#)
 End Sub
 
 Private Sub TestFinalizeDecisions()

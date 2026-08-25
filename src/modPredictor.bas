@@ -91,10 +91,13 @@ End Sub
 Public Function PredictMail(ByVal mail As clsMailRecord, ByVal index As Object) As clsPrediction
     Dim content As Object, people As Object, prior As Object, featureKey As Variant
     Dim destinations As Object, folderKey As Variant, feature As String, family As String
-    Dim contribution As Double, tokenEvidence As Object, tokenMatches As Object
+    Dim contribution As Double, subjectEvidence As Object, topicEvidence As Object
+    Dim tokenEvidence As Object, tokenMatches As Object
     Set content = CreateObject("Scripting.Dictionary")
     Set people = CreateObject("Scripting.Dictionary")
     Set prior = CreateObject("Scripting.Dictionary")
+    Set subjectEvidence = CreateObject("Scripting.Dictionary")
+    Set topicEvidence = CreateObject("Scripting.Dictionary")
     Set tokenEvidence = CreateObject("Scripting.Dictionary")
     Set tokenMatches = CreateObject("Scripting.Dictionary")
     For Each featureKey In MailFeatureKeys(mail)
@@ -102,7 +105,11 @@ Public Function PredictMail(ByVal mail As clsMailRecord, ByVal index As Object) 
             feature = Left$(CStr(featureKey), InStr(CStr(featureKey), vbTab) - 1)
             Set destinations = index(CStr(featureKey))
             For Each folderKey In destinations.Keys
-                If feature = "token" Then
+                If feature = "subject" Then
+                    subjectEvidence(CStr(folderKey)) = FeatureWeight(feature) * SupportShrink(CDbl(destinations(folderKey)))
+                ElseIf feature = "topic" Then
+                    topicEvidence(CStr(folderKey)) = FeatureWeight(feature) * SupportShrink(CDbl(destinations(folderKey)))
+                ElseIf feature = "token" Then
                     AddNumber tokenEvidence, CStr(folderKey), SupportShrink(CDbl(destinations(folderKey)))
                     AddNumber tokenMatches, CStr(folderKey), 1#
                 Else
@@ -115,9 +122,24 @@ Public Function PredictMail(ByVal mail As clsMailRecord, ByVal index As Object) 
             Next
         End If
     Next
+    AddPrimaryContentEvidence content, subjectEvidence, topicEvidence
     AddTokenEvidence content, tokenEvidence, tokenMatches
     Set PredictMail = RankEvidence(content, people, prior)
 End Function
+
+Private Sub AddPrimaryContentEvidence(ByVal content As Object, ByVal subjectEvidence As Object, ByVal topicEvidence As Object)
+    Dim key As Variant, value As Double
+    For Each key In subjectEvidence.Keys
+        value = CDbl(subjectEvidence(key))
+        If topicEvidence.Exists(CStr(key)) Then
+            If CDbl(topicEvidence(key)) > value Then value = CDbl(topicEvidence(key))
+        End If
+        AddNumber content, CStr(key), value
+    Next
+    For Each key In topicEvidence.Keys
+        If Not subjectEvidence.Exists(CStr(key)) Then AddNumber content, CStr(key), CDbl(topicEvidence(key))
+    Next
+End Sub
 
 Private Sub AddTokenEvidence(ByVal content As Object, ByVal tokenEvidence As Object, ByVal tokenMatches As Object)
     Dim key As Variant
@@ -150,29 +172,61 @@ Private Sub AddNumber(ByVal values As Object, ByVal key As String, ByVal amount 
 End Sub
 
 Public Function RankEvidence(ByVal content As Object, ByVal people As Object, ByVal prior As Object) As clsPrediction
-    Dim result As New clsPrediction, key As Variant, score As Double, bestKey As String
-    Dim c As Double, p As Double, r As Double
+    Dim result As New clsPrediction, key As Variant, score As Double, bestKey As String, secondKey As String
+    Dim tieBestKey As String, tieSecondKey As String, c As Double, bestContent As Double, secondContent As Double
+    Dim bestTieScore As Double, secondTieScore As Double
     result.DecisionReason = "no-content"
     For Each key In content.Keys
         c = BoundedValue(CDbl(content(key)), MS_CONTENT_CAP)
-        p = DictionaryValue(people, CStr(key)): If p > MS_PEOPLE_CAP Then p = MS_PEOPLE_CAP
-        r = DictionaryValue(prior, CStr(key)): If r > MS_PRIOR_CAP Then r = MS_PRIOR_CAP
-        score = c + p + r
-        If score > result.BestScore Then
-            result.SecondScore = result.BestScore: result.BestScore = score: bestKey = CStr(key)
-            result.ContentContribution = c: result.PeopleContribution = p: result.PriorContribution = r
-        ElseIf score > result.SecondScore Then
-            result.SecondScore = score
+        If c > bestContent Then
+            secondContent = bestContent: secondKey = bestKey
+            bestContent = c: bestKey = CStr(key)
+        ElseIf c > secondContent Then
+            secondContent = c: secondKey = CStr(key)
         End If
     Next
-    If result.ContentContribution < MS_MIN_CONTENT Then Set RankEvidence = result: Exit Function
-    If result.BestScore < MS_MIN_SCORE Then result.DecisionReason = "weak": Set RankEvidence = result: Exit Function
-    If result.SecondScore > 0 Then
-        If result.BestScore - result.SecondScore < MS_MIN_MARGIN Then result.DecisionReason = "ambiguous": Set RankEvidence = result: Exit Function
+    SetPredictionEvidence result, bestKey, secondKey, content, people, prior
+    If bestContent < MS_MIN_CONTENT Then Set RankEvidence = result: Exit Function
+    If bestContent < MS_MIN_SCORE Then result.DecisionReason = "weak": Set RankEvidence = result: Exit Function
+
+    If secondContent > 0 Then
+        If bestContent - secondContent < MS_MIN_MARGIN Then
+            tieBestKey = vbNullString: tieSecondKey = vbNullString
+            For Each key In content.Keys
+                c = BoundedValue(CDbl(content(key)), MS_CONTENT_CAP)
+                If bestContent - c < MS_MIN_MARGIN Then
+                    score = EvidenceTotal(c, people, prior, CStr(key))
+                    If score > bestTieScore Then
+                        secondTieScore = bestTieScore: tieSecondKey = tieBestKey
+                        bestTieScore = score: tieBestKey = CStr(key)
+                    ElseIf score > secondTieScore Then
+                        secondTieScore = score: tieSecondKey = CStr(key)
+                    End If
+                End If
+            Next
+            If bestTieScore - secondTieScore < MS_MIN_MARGIN Then result.DecisionReason = "ambiguous": Set RankEvidence = result: Exit Function
+            bestKey = tieBestKey: secondKey = tieSecondKey
+        End If
     End If
+    SetPredictionEvidence result, bestKey, secondKey, content, people, prior
     result.DecisionReason = "candidate": result.AddCandidate bestKey, result.BestScore
     Set RankEvidence = result
 End Function
+
+Private Function EvidenceTotal(ByVal contentValue As Double, ByVal people As Object, ByVal prior As Object, ByVal key As String) As Double
+    Dim peopleValue As Double, priorValue As Double
+    peopleValue = BoundedValue(DictionaryValue(people, key), MS_PEOPLE_CAP)
+    priorValue = BoundedValue(DictionaryValue(prior, key), MS_PRIOR_CAP)
+    EvidenceTotal = contentValue + peopleValue + priorValue
+End Function
+
+Private Sub SetPredictionEvidence(ByVal result As clsPrediction, ByVal bestKey As String, ByVal secondKey As String, ByVal content As Object, ByVal people As Object, ByVal prior As Object)
+    result.ContentContribution = BoundedValue(DictionaryValue(content, bestKey), MS_CONTENT_CAP)
+    result.PeopleContribution = BoundedValue(DictionaryValue(people, bestKey), MS_PEOPLE_CAP)
+    result.PriorContribution = BoundedValue(DictionaryValue(prior, bestKey), MS_PRIOR_CAP)
+    result.BestScore = result.ContentContribution + result.PeopleContribution + result.PriorContribution
+    If Len(secondKey) > 0 Then result.SecondScore = EvidenceTotal(BoundedValue(DictionaryValue(content, secondKey), MS_CONTENT_CAP), people, prior, secondKey)
+End Sub
 
 Private Function DictionaryValue(ByVal values As Object, ByVal key As String) As Double
     If values.Exists(key) Then DictionaryValue = CDbl(values(key))
