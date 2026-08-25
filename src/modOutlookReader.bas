@@ -20,6 +20,15 @@ Private Sub AddColumns(ByVal table As Object)
     Dim names As Variant, n As Variant
     names = Array("EntryID", "MessageClass", "ReceivedTime", "SenderEmailAddress", "SenderName", "To", "CC", "Subject", "ConversationTopic")
     For Each n In names: table.Columns.Add CStr(n): Next
+    AddOptionalColumn table, MS_DASL_BATCH_ID
+    AddOptionalColumn table, MS_DASL_FOLDER_KEY
+End Sub
+
+Private Sub AddOptionalColumn(ByVal table As Object, ByVal columnName As String)
+    ' Named properties are absent on mail that MailSorter has not processed.
+    On Error Resume Next
+    table.Columns.Add columnName
+    On Error GoTo 0
 End Sub
 
 Private Function MailFromRow(ByVal row As Object, ByVal storeID As String) As clsMailRecord
@@ -29,6 +38,8 @@ Private Function MailFromRow(ByVal row As Object, ByVal storeID As String) As cl
     m.SenderAddress = SafeRow(row, "SenderEmailAddress"): m.SenderName = SafeRow(row, "SenderName")
     m.ToText = SafeRow(row, "To"): m.CCText = SafeRow(row, "CC")
     m.Subject = SafeRow(row, "Subject"): m.ConversationTopic = SafeRow(row, "ConversationTopic")
+    m.SorterBatchID = SafeRow(row, MS_DASL_BATCH_ID)
+    m.PredictedFolderKey = SafeRow(row, MS_DASL_FOLDER_KEY)
     Set MailFromRow = m
 End Function
 
@@ -62,7 +73,7 @@ Private Function ScanFolderTree(ByVal folder As Object, ByVal sourceFolderKey As
         table.Columns.RemoveAll: AddColumns table
         Do While Not table.EndOfTable
             Set row = table.GetNextRow: Set m = MailFromRow(row, folder.StoreID)
-            AddMailFeatures stats, m, key, RecencyWeight(m.ReceivedTime, Now)
+            AddTrainingMail stats, m, key, Now
         Loop
     End If
     For Each child In folder.Folders
@@ -141,6 +152,16 @@ Private Sub ScanOneFolder(ByVal folder As Object, ByVal stats As Object, ByVal d
     table.Columns.RemoveAll: AddColumns table
     Do While Not table.EndOfTable
         Set row = table.GetNextRow: Set mail = MailFromRow(row, folder.StoreID)
-        AddMailFeatures stats, mail, destinationKey, RecencyWeight(mail.ReceivedTime, Now)
+        AddTrainingMail stats, mail, destinationKey, Now
     Loop
 End Sub
+
+Private Sub AddTrainingMail(ByVal stats As Object, ByVal mail As clsMailRecord, ByVal actualFolderKey As String, ByVal nowAt As Date)
+    AddMailFeatures stats, mail, actualFolderKey, TrainingExampleWeight(RecencyWeight(mail.ReceivedTime, nowAt), mail.SorterBatchID, mail.PredictedFolderKey, actualFolderKey)
+End Sub
+
+Public Function TrainingExampleWeight(ByVal normalWeight As Double, ByVal batchID As String, ByVal predictedFolderKey As String, ByVal actualFolderKey As String) As Double
+    TrainingExampleWeight = normalWeight
+    If Len(batchID) = 0 Then Exit Function
+    If predictedFolderKey <> actualFolderKey Then TrainingExampleWeight = normalWeight * MS_MANUAL_CORRECTION_MULTIPLIER
+End Function

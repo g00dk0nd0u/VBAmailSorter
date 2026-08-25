@@ -18,4 +18,6 @@ Public ToText As String
 Public CCText As String
 Public Subject As String
 Public ConversationTopic As String
+Public SorterBatchID As String
+Public PredictedFolderKey As String
 Public Prediction As clsPrediction

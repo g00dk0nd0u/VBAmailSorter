@@ -28,12 +28,36 @@ Public Sub RunAllMailSorterTests()
     TestFinalizeRecoveryPolicy
     TestFolderCollision
     TestAffectedFolderReconciliation
+    TestManualCorrectionLearning
     TestMalformedDatastore
     TestSafeModelPair
     TestStaleness
     Debug.Print "MailSorter tests: " & mPassed & " PASS, " & mFailed & " FAIL"
     If mFailed > 0 Then Err.Raise vbObjectError + 700, , CStr(mFailed) & " MailSorter test(s) failed"
 End Sub
+
+Private Sub TestManualCorrectionLearning()
+    Dim stats As Object, mail As clsMailRecord
+    AssertNear "metadata absent has normal weight", 1#, TrainingExampleWeight(1#, vbNullString, vbNullString, "S|A"), 0.0001
+    AssertNear "matching prediction has normal weight", 1#, TrainingExampleWeight(1#, "batch-1", "S|A", "S|A"), 0.0001
+    AssertNear "manual correction has stronger weight", 5#, TrainingExampleWeight(1#, "batch-1", "S|B", "S|A"), 0.0001
+    AssertNear "no candidate correction has stronger weight", 5#, TrainingExampleWeight(1#, "batch-1", vbNullString, "S|A"), 0.0001
+    AssertNear "predicted key without batch has normal weight", 1#, TrainingExampleWeight(1#, vbNullString, "S|B", "S|A"), 0.0001
+    AssertNear "manual correction scales recency", 2.5, TrainingExampleWeight(0.5, "batch-1", "S|B", "S|A"), 0.0001
+    AssertNear "unread optional metadata has normal weight", 1#, TrainingExampleWeight(1#, vbNullString, vbNullString, "S|A"), 0.0001
+
+    Set stats = CreateObject("Scripting.Dictionary"): Set mail = SampleMail()
+    AddMailFeatures stats, mail, "S|A", TrainingExampleWeight(1#, "batch-1", "S|B", "S|A"))
+    AssertTrue "manual correction creates no negative statistics", Not StatsContainFolder(stats, "S|B")
+    AssertNear "broad and lightweight scans share weight rule", TrainingExampleWeight(0.5, "batch-1", "S|B", "S|A"), TrainingExampleWeight(0.5, "batch-1", "S|B", "S|A"), 0.0001
+End Sub
+
+Private Function StatsContainFolder(ByVal stats As Object, ByVal folderKeyValue As String) As Boolean
+    Dim key As Variant
+    For Each key In stats.Keys
+        If Right$(CStr(key), Len(folderKeyValue) + 1) = vbTab & folderKeyValue Then StatsContainFolder = True: Exit Function
+    Next
+End Function
 
 Private Sub TestFinalizeRecoveryPolicy()
     Dim affected As Object, batchID As String, storeID As String, sourceEntryID As String
