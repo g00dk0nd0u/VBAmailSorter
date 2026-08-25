@@ -8,12 +8,28 @@ Public Function ReadAllMailMetadata(ByVal sourceFolder As Object) As Collection
     AddColumns table
     Do While Not table.EndOfTable
         Set row = table.GetNextRow
-        If Left$(SafeRow(row, "MessageClass"), 8) = "IPM.Note" Then
+        If IsSortableMessageClass(SafeRow(row, "MessageClass")) Then
             Set m = MailFromRow(row, sourceFolder.StoreID)
             result.Add m
         End If
     Loop
     Set ReadAllMailMetadata = result
+End Function
+
+Public Function IsSortableMessageClass(ByVal messageClass As String) As Boolean
+    If StrComp(messageClass, "IPM.Note", vbTextCompare) = 0 Then
+        IsSortableMessageClass = True
+        Exit Function
+    End If
+    If Len(messageClass) > Len("IPM.Note.") Then
+        If StrComp(Left$(messageClass, Len("IPM.Note.")), "IPM.Note.", vbTextCompare) = 0 Then
+            IsSortableMessageClass = True
+            Exit Function
+        End If
+    End If
+    If Len(messageClass) > Len("IPM.Schedule.Meeting.") Then
+        IsSortableMessageClass = (StrComp(Left$(messageClass, Len("IPM.Schedule.Meeting.")), "IPM.Schedule.Meeting.", vbTextCompare) = 0)
+    End If
 End Function
 
 Private Sub AddColumns(ByVal table As Object)
@@ -69,11 +85,14 @@ Private Function ScanFolderTree(ByVal folder As Object, ByVal sourceFolderKey As
     If IsTrainableFolderIdentity(key, sourceFolderKey, IsMailItemType(folder.DefaultItemType), excludedFolderKeys) Then
         scannedFolders = scannedFolders + 1
         folders(key) = folder.FolderPath
-        Set table = folder.GetTable("[ReceivedTime] >= '" & Format$(sinceAt, "ddddd h:nn AMPM") & "' AND [MessageClass] = 'IPM.Note'")
+        Set table = folder.GetTable("[ReceivedTime] >= '" & Format$(sinceAt, "ddddd h:nn AMPM") & "'")
         table.Columns.RemoveAll: AddColumns table
         Do While Not table.EndOfTable
-            Set row = table.GetNextRow: Set m = MailFromRow(row, folder.StoreID)
-            AddTrainingMail stats, m, key, Now
+            Set row = table.GetNextRow
+            If IsSortableMessageClass(SafeRow(row, "MessageClass")) Then
+                Set m = MailFromRow(row, folder.StoreID)
+                AddTrainingMail stats, m, key, Now
+            End If
         Loop
     End If
     For Each child In folder.Folders
@@ -148,11 +167,14 @@ End Sub
 
 Private Sub ScanOneFolder(ByVal folder As Object, ByVal stats As Object, ByVal destinationKey As String, ByVal sinceAt As Date)
     Dim table As Object, row As Object, mail As clsMailRecord
-    Set table = folder.GetTable("[ReceivedTime] >= '" & Format$(sinceAt, "ddddd h:nn AMPM") & "' AND [MessageClass] = 'IPM.Note'")
+    Set table = folder.GetTable("[ReceivedTime] >= '" & Format$(sinceAt, "ddddd h:nn AMPM") & "'")
     table.Columns.RemoveAll: AddColumns table
     Do While Not table.EndOfTable
-        Set row = table.GetNextRow: Set mail = MailFromRow(row, folder.StoreID)
-        AddTrainingMail stats, mail, destinationKey, Now
+        Set row = table.GetNextRow
+        If IsSortableMessageClass(SafeRow(row, "MessageClass")) Then
+            Set mail = MailFromRow(row, folder.StoreID)
+            AddTrainingMail stats, mail, destinationKey, Now
+        End If
     Loop
 End Sub
 

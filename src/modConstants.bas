@@ -4,7 +4,7 @@ Option Explicit
 Public Const MS_APP_NAME As String = "OutlookMailSorter"
 Public Const MS_TRAINING_DAYS As Long = 30
 Public Const MS_REFRESH_HOURS As Double = 72#
-Public Const MS_PREDICTOR_VERSION As String = "2"
+Public Const MS_PREDICTOR_VERSION As String = "3"
 Public Const MS_MAX_SUBJECT_TOKENS As Long = 64
 Public Const MS_EXACT_WEIGHT As Double = 7#
 Public Const MS_TOPIC_WEIGHT As Double = 4#
