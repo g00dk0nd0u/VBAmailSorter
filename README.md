@@ -1,6 +1,6 @@
 # Outlook Mail Sorter (Classic VBA)
 
-Outlook Classic for Windows の通常のメール一覧をレビュー画面として使う、ローカル完結の振り分け支援マクロです。本文、HTML 本文、添付ファイル、Outlook ルールには触れません。外部 DLL、実行ファイル、手動の参照設定は不要です。**New Outlook では動作しません。**
+Outlook Classic for Windows の通常のメール一覧をレビュー画面として使う、ローカル完結の振り分け支援マクロです。通常メールに加えて、受信フォルダー内の Meeting Request、更新、キャンセル、応答、転送通知を同じ workflow で扱います。本文、HTML 本文、添付ファイル、Outlook ルールには触れません。Calendar の AppointmentItem は対象外です。外部 DLL、実行ファイル、手動の参照設定は不要です。**New Outlook では動作しません。**
 
 ## 導入
 
@@ -27,7 +27,7 @@ UserForm のインポートや作成は不要です。必要なら `RunMailSorte
 
 ## 予測と保存
 
-学習対象は同一 Store の移動先フォルダーにある過去 30 日分のメールです。一方、レビュー対象は実行時に元フォルダーに存在する **すべての MailItem** であり、件数や30日には制限されません。会話トピック、送信者、To、件名（日本語 2/3-gram を含む）、CC、弱い移動先頻度を使い、頻度だけでは候補を出しません。
+学習対象は同一 Store の移動先フォルダーにある過去 30 日分の通常メールと Meeting/Invitation メッセージです。一方、レビュー対象は実行時に元フォルダーに存在する対象メッセージすべてであり、件数や30日には制限されません。会話トピック、送信者、To、件名（日本語 2/3-gram を含む）、CC、弱い移動先頻度を使い、頻度だけでは候補を出しません。
 
 予測は `MailSorterDestination` に表示し、実際の移動先は表示名ではなく `StoreID + EntryID` の `MailSorterFolderKey` で識別します。モデルと現在のレビュー状態は `%LOCALAPPDATA%\OutlookMailSorter\` に保存します。専用の **Mail Sorter Review** TableView は初回に現在の TableView をコピーして作るため、通常ビューを破壊しません。Outlook 標準のフラグ列はそのまま利用できます。
 

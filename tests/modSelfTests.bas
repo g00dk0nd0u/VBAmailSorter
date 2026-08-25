@@ -11,6 +11,7 @@ Public Sub RunAllMailSorterTests()
     TestJapaneseNormalization
     TestJapaneseTokenization
     TestMailFolderItemType
+    TestSortableMessages
     TestTrainableFolderIdentity
     TestRecipientFeatures
     TestAggregation
@@ -34,6 +35,33 @@ Public Sub RunAllMailSorterTests()
     TestStaleness
     Debug.Print "MailSorter tests: " & mPassed & " PASS, " & mFailed & " FAIL"
     If mFailed > 0 Then Err.Raise vbObjectError + 700, , CStr(mFailed) & " MailSorter test(s) failed"
+End Sub
+
+Private Sub TestSortableMessages()
+    Dim labels As Object
+    AssertTrue "standard note is sortable", IsSortableMessageClass("IPM.Note")
+    AssertTrue "custom note is sortable", IsSortableMessageClass("IPM.Note.custom")
+    AssertTrue "meeting request is sortable", IsSortableMessageClass("IPM.Schedule.Meeting.Request")
+    AssertTrue "meeting cancellation is sortable", IsSortableMessageClass("IPM.Schedule.Meeting.Canceled")
+    AssertTrue "positive meeting response is sortable", IsSortableMessageClass("IPM.Schedule.Meeting.Resp.Pos")
+    AssertTrue "negative meeting response is sortable", IsSortableMessageClass("IPM.Schedule.Meeting.Resp.Neg")
+    AssertTrue "tentative meeting response is sortable", IsSortableMessageClass("IPM.Schedule.Meeting.Resp.Tent")
+    AssertTrue "meeting forward notification is sortable", IsSortableMessageClass("IPM.Schedule.Meeting.Forward.Notification")
+    AssertTrue "calendar appointment is not sortable", Not IsSortableMessageClass("IPM.Appointment")
+    AssertTrue "unrelated message class is not sortable", Not IsSortableMessageClass("IPM.Contact")
+
+    AssertTrue "MailItem object class is sortable", IsSortableObjectClass(43)
+    AssertTrue "MeetingRequestItem object class is sortable", IsSortableObjectClass(53)
+    AssertTrue "MeetingCancellationItem object class is sortable", IsSortableObjectClass(54)
+    AssertTrue "negative MeetingResponseItem object class is sortable", IsSortableObjectClass(55)
+    AssertTrue "positive MeetingResponseItem object class is sortable", IsSortableObjectClass(56)
+    AssertTrue "tentative MeetingResponseItem object class is sortable", IsSortableObjectClass(57)
+    AssertTrue "MeetingForwardNotification object class is sortable", IsSortableObjectClass(181)
+    AssertTrue "AppointmentItem object class is not sortable", Not IsSortableObjectClass(26)
+    AssertTrue "meeting no-candidate correction keeps 5x learning", TrainingExampleWeight(1#, "meeting-batch", vbNullString, "S|Meetings") = 5#
+    Set labels = CreateObject("Scripting.Dictionary")
+    AssertEqual "meeting no candidate uses normal review workflow", MS_NO_CANDIDATE, PredictionLabel(vbNullString, labels)
+    AssertTrue "old mail-only model version is rejected", Not ModelMetadataMatches(#1/1/2026#, "Store-A", "Inbox-A", "2", "Store-A", "Inbox-A", #1/2/2026#)
 End Sub
 
 Private Sub TestManualCorrectionLearning()

@@ -15,8 +15,15 @@ End Function
 
 Public Function IsMailObject(ByVal item As Object) As Boolean
     On Error GoTo Nope
-    IsMailObject = (item.Class = 43)
+    IsMailObject = IsSortableObjectClass(CLng(item.Class))
 Nope:
+End Function
+
+Public Function IsSortableObjectClass(ByVal objectClass As Long) As Boolean
+    Select Case objectClass
+        Case 43, 53, 54, 55, 56, 57, 181
+            IsSortableObjectClass = True
+    End Select
 End Function
 
 Public Function IsResolvableFolderKey(ByVal folderKey As String) As Boolean

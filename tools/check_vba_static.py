@@ -213,6 +213,10 @@ for required in (
 reader = read(SRC / "modOutlookReader.bas")
 if 'Format$(sinceAt, "ddddd h:nn AMPM")' not in reader:
     fail("src/modOutlookReader.bas: Outlook local-date restriction format changed unexpectedly")
+if "[MessageClass] = 'IPM.Note'" in reader:
+    fail("src/modOutlookReader.bas: training must filter sortable message classes in VBA")
+if len(re.findall(r"\bIsSortableMessageClass\s*\(\s*SafeRow\s*\(\s*row\s*,\s*\"MessageClass\"\s*\)\s*\)", reader, re.IGNORECASE)) != 3:
+    fail("src/modOutlookReader.bas: Run, broad training, and reconciliation must share IsSortableMessageClass")
 if re.search(r"\bApplication\s*\.\s*Session\s*\.\s*GetDefaultFolder\b", reader, re.IGNORECASE):
     fail("src/modOutlookReader.bas: training exclusions must not use the profile default Store")
 if not re.search(r"\bsourceStore\s*\.\s*GetDefaultFolder\s*\(", reader, re.IGNORECASE):
