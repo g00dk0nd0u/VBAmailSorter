@@ -1,5 +1,6 @@
 Attribute VB_Name = "modSelfTests"
 Option Explicit
+Option Private Module
 
 Private mPassed As Long
 Private mFailed As Long
