@@ -1,5 +1,6 @@
 Attribute VB_Name = "modSelfTests"
 Option Explicit
+Option Private Module
 
 Private mPassed As Long
 Private mFailed As Long
@@ -75,7 +76,7 @@ Private Sub TestManualCorrectionLearning()
     AssertNear "unread optional metadata has normal weight", 1#, TrainingExampleWeight(1#, vbNullString, vbNullString, "S|A"), 0.0001
 
     Set stats = CreateObject("Scripting.Dictionary"): Set mail = SampleMail()
-    AddMailFeatures stats, mail, "S|A", TrainingExampleWeight(1#, "batch-1", "S|B", "S|A"))
+    AddMailFeatures stats, mail, "S|A", TrainingExampleWeight(1#, "batch-1", "S|B", "S|A")
     AssertTrue "manual correction creates no negative statistics", Not StatsContainFolder(stats, "S|B")
     AssertNear "broad and lightweight scans share weight rule", TrainingExampleWeight(0.5, "batch-1", "S|B", "S|A"), TrainingExampleWeight(0.5, "batch-1", "S|B", "S|A"), 0.0001
 End Sub
