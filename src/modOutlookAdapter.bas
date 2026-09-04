@@ -61,6 +61,14 @@ Public Function ItemPropertyText(ByVal item As Object, ByVal propertyName As Str
     If Not property Is Nothing Then ItemPropertyText = CStr(property.Value)
 End Function
 
+Public Function AcknowledgeManualCorrection(ByVal item As Object, ByVal signature As String) As Boolean
+    On Error GoTo Failed
+    SetItemProperty item, MS_PROP_LEARNED_CORRECTION, signature, False
+    item.Save
+    AcknowledgeManualCorrection = (ItemPropertyText(item, MS_PROP_LEARNED_CORRECTION) = signature)
+Failed:
+End Function
+
 Public Sub EnsureDestinationFolderField(ByVal source As Object)
     Dim property As Object
     Set property = source.UserDefinedProperties.Find(MS_PROP_DESTINATION)

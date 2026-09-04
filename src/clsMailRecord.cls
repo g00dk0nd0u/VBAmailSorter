@@ -20,4 +20,5 @@ Public Subject As String
 Public ConversationTopic As String
 Public SorterBatchID As String
 Public PredictedFolderKey As String
+Public LearnedCorrection As String
 Public Prediction As clsPrediction
