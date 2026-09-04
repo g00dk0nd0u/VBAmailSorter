@@ -1,5 +1,6 @@
 Attribute VB_Name = "modDataStore"
 Option Explicit
+Option Private Module
 
 Public Function DataDirectory() As String
     Dim base As String
