@@ -59,26 +59,31 @@ Private Sub TestSortableMessages()
     AssertTrue "tentative MeetingResponseItem object class is sortable", IsSortableObjectClass(57)
     AssertTrue "MeetingForwardNotification object class is sortable", IsSortableObjectClass(181)
     AssertTrue "AppointmentItem object class is not sortable", Not IsSortableObjectClass(26)
-    AssertTrue "meeting no-candidate correction keeps 5x learning", TrainingExampleWeight(1#, "meeting-batch", vbNullString, "S|Meetings") = 5#
+    AssertTrue "meeting without predicted key remains ordinary training", TrainingExampleWeight(1#, "meeting-batch", vbNullString, "S|Meetings") = 1#
     Set labels = CreateObject("Scripting.Dictionary")
     AssertEqual "meeting no candidate uses normal review workflow", MS_NO_CANDIDATE, PredictionLabel(vbNullString, labels)
     AssertTrue "old mail-only model version is rejected", Not ModelMetadataMatches(#1/1/2026#, "Store-A", "Inbox-A", "2", "Store-A", "Inbox-A", #1/2/2026#)
 End Sub
 
 Private Sub TestManualCorrectionLearning()
-    Dim stats As Object, mail As clsMailRecord
+    Dim stats As Object, mail As clsMailRecord, signature As String
+    signature = CorrectionSignature("batch-1", "S|B", "S|A")
     AssertNear "metadata absent has normal weight", 1#, TrainingExampleWeight(1#, vbNullString, vbNullString, "S|A"), 0.0001
     AssertNear "matching prediction has normal weight", 1#, TrainingExampleWeight(1#, "batch-1", "S|A", "S|A"), 0.0001
-    AssertNear "manual correction has stronger weight", 5#, TrainingExampleWeight(1#, "batch-1", "S|B", "S|A"), 0.0001
-    AssertNear "no candidate correction has stronger weight", 5#, TrainingExampleWeight(1#, "batch-1", vbNullString, "S|A"), 0.0001
+    AssertTrue "new mismatch is eligible for reconciliation", IsUnlearnedManualCorrection("batch-1", "S|B", "S|A", vbNullString)
+    AssertNear "unacknowledged correction stays ordinary", 1#, TrainingExampleWeight(1#, "batch-1", "S|B", "S|A"), 0.0001
+    AssertNear "acknowledged correction has stronger weight", 5#, TrainingExampleWeight(1#, "batch-1", "S|B", "S|A", signature), 0.0001
+    AssertTrue "identical acknowledged correction is deduplicated", Not IsUnlearnedManualCorrection("batch-1", "S|B", "S|A", signature)
+    AssertTrue "later move creates a new correction state", IsUnlearnedManualCorrection("batch-1", "S|B", "S|C", signature)
+    AssertNear "no candidate stays ordinary", 1#, TrainingExampleWeight(1#, "batch-1", vbNullString, "S|A"), 0.0001
     AssertNear "predicted key without batch has normal weight", 1#, TrainingExampleWeight(1#, vbNullString, "S|B", "S|A"), 0.0001
-    AssertNear "manual correction scales recency", 2.5, TrainingExampleWeight(0.5, "batch-1", "S|B", "S|A"), 0.0001
+    AssertNear "manual correction scales recency", 2.5, TrainingExampleWeight(0.5, "batch-1", "S|B", "S|A", signature), 0.0001
     AssertNear "unread optional metadata has normal weight", 1#, TrainingExampleWeight(1#, vbNullString, vbNullString, "S|A"), 0.0001
 
     Set stats = CreateObject("Scripting.Dictionary"): Set mail = SampleMail()
-    AddMailFeatures stats, mail, "S|A", TrainingExampleWeight(1#, "batch-1", "S|B", "S|A")
+    AddMailFeatures stats, mail, "S|A", TrainingExampleWeight(1#, "batch-1", "S|B", "S|A", signature)
     AssertTrue "manual correction creates no negative statistics", Not StatsContainFolder(stats, "S|B")
-    AssertNear "broad and lightweight scans share weight rule", TrainingExampleWeight(0.5, "batch-1", "S|B", "S|A"), TrainingExampleWeight(0.5, "batch-1", "S|B", "S|A"), 0.0001
+    AssertNear "broad and lightweight scans share weight rule", 2.5, TrainingExampleWeight(0.5, "batch-1", "S|B", "S|A", signature), 0.0001
 End Sub
 
 Private Function StatsContainFolder(ByVal stats As Object, ByVal folderKeyValue As String) As Boolean

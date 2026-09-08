@@ -5,7 +5,7 @@ Public Sub RunMailSorter()
     Dim source As Object, mails As Collection, stats As Object, folders As Object, featureIndex As Object
     Dim mail As clsMailRecord, item As Object, labels As Object, batchID As String, folderKey As String, displayValue As String
     Dim preparationStarted As Boolean, allItemsPrepared As Boolean, reviewViewReady As Boolean
-    Dim modelLoaded As Boolean, restoredBackup As Boolean
+    Dim modelLoaded As Boolean, restoredBackup As Boolean, learnedCorrections As Long
     On Error GoTo Failed
 
     Set source = ActiveSourceFolder()
@@ -24,6 +24,11 @@ Public Sub RunMailSorter()
             SafeWriteModel stats, folders, True, source.StoreID, source.EntryID
         End If
     End If
+
+    If Not ReconcileManualCorrections(source, stats, folders, learnedCorrections) Then _
+        Err.Raise vbObjectError + 103, , "Manual-correction reconciliation failed."
+    If learnedCorrections > 0 Then _
+        SafeWriteModel stats, folders, LightweightSaveUpdatesRefreshTime()
 
     Set mails = ReadAllMailMetadata(source)
     Set featureIndex = BuildFeatureIndex(stats, folders)
