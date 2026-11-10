@@ -40,8 +40,62 @@ class StaticGuardTests(unittest.TestCase):
                             "If learnedCorrection = signature", "ordinary history must not match an empty correction signature")
 
     def test_repair_intent_precedes_marker(self):
-        self.check_mutation("src/modOutlookReader.bas", "    JournalCorrectionFolders affected\n    If Not AcknowledgeManualCorrection",
+        self.check_mutation("src/modOutlookReader.bas", "    JournalCorrectionFolders affected, sourceStoreID, sourceEntryID\n    If Not AcknowledgeManualCorrection",
                             "    If Not AcknowledgeManualCorrection", "correction repair journal must precede acknowledgment")
+
+    def test_other_store_cannot_replay(self):
+        self.check_mutation("src/modDataStore.bas",
+                            "parts(1) <> sourceStoreID Or parts(2) <> sourceEntryID",
+                            "parts(2) <> sourceEntryID",
+                            "journal records must match both source Store and source folder")
+
+    def test_same_store_other_source_cannot_replay(self):
+        self.check_mutation("src/modDataStore.bas",
+                            "parts(1) <> sourceStoreID Or parts(2) <> sourceEntryID",
+                            "parts(1) <> sourceStoreID",
+                            "journal records must match both source Store and source folder")
+
+    def test_cleanup_cannot_delete_other_sources(self):
+        self.check_mutation("src/modDataStore.bas",
+                            "If Len(CorrectionRecordDestination(CStr(record), sourceStoreID, sourceEntryID)) = 0 Then retained.Add CStr(record)",
+                            "' Drop every record",
+                            "journal cleanup must preserve other sources and unknown records")
+
+    def test_legacy_is_not_trusted(self):
+        self.check_mutation("src/modDataStore.bas",
+                            'lines(0) = "#correction-journal" & vbTab & "2"',
+                            'True',
+                            "legacy or unknown journal schemas must never establish source identity")
+
+    def test_legacy_cannot_be_discarded_on_write(self):
+        self.check_mutation("src/modDataStore.bas",
+                            "Then PreserveUnscopedCorrectionJournal journalPath",
+                            "Then Kill journalPath",
+                            "unscoped journal data must be preserved before scoped writes")
+
+    def test_staging_is_verified_before_replacement(self):
+        self.check_mutation("src/modDataStore.bas",
+                            'If ReadCorrectionJournalText(path & ".tmp") <> contents',
+                            'If False',
+                            "journal staging must be read back and validated before promotion")
+
+    def test_current_source_is_never_repair_destination(self):
+        self.check_mutation("src/modDataStore.bas",
+                            "storeID = sourceStoreID And entryID <> sourceEntryID",
+                            "storeID = sourceStoreID",
+                            "repair destinations must belong to the source Store and exclude the source folder")
+
+    def test_replay_cannot_read_without_source(self):
+        self.check_mutation("src/modOutlookReader.bas",
+                            "ReadCorrectionJournal(sourceStoreID, sourceEntryID)",
+                            "ReadCorrectionJournal()",
+                            "pending replay must read only the active source before scanning and rebuilding")
+
+    def test_finalize_cannot_clear_all_sources(self):
+        self.check_mutation("src/modMailSorter.bas",
+                            "    ClearCorrectionJournal sourceStoreID, sourceEntryID",
+                            "    ClearCorrectionJournal",
+                            "ReconcileSuccessfulDestinations: successful save must clear only its source records")
 
 
 if __name__ == "__main__":

@@ -355,6 +355,68 @@ if "Len(signature) > 0" not in weight:
 if "AddMailFeatures" in apply_correction:
     fail("correction must replace folder statistics, not add incremental weight")
 
+# Pending repairs belong to a model source (Store + source folder), never just a destination.
+for name in ("ReadCorrectionJournal", "JournalCorrectionFolders", "ClearCorrectionJournal"):
+    declaration = re.search(rf"(?im)^Public (?:Sub|Function) {name}\(([^\r\n]*)", data_store)
+    if declaration is None or not all(f"ByVal {arg} As String" in declaration.group(1)
+                                      and f"Optional ByVal {arg}" not in declaration.group(1)
+                                      for arg in ("sourceStoreID", "sourceEntryID")):
+        fail(f"{name}: both source identity arguments must be mandatory")
+record_scope = procedure_body(data_store, "Function", "CorrectionRecordDestination") or ""
+if "parts(1) <> sourceStoreID Or parts(2) <> sourceEntryID" not in record_scope:
+    fail("journal records must match both source Store and source folder")
+if "UBound(parts) <> 3" not in record_scope or "IsCorrectionDestination" not in record_scope:
+    fail("journal records must reject malformed, foreign, and self destinations")
+destination_scope = procedure_body(data_store, "Function", "IsCorrectionDestination") or ""
+if "storeID = sourceStoreID And entryID <> sourceEntryID" not in destination_scope:
+    fail("repair destinations must belong to the source Store and exclude the source folder")
+parse_lines = procedure_body(data_store, "Function", "CorrectionJournalLines") or ""
+if 'lines(0) = "#correction-journal" & vbTab & "2"' not in parse_lines:
+    fail("legacy or unknown journal schemas must never establish source identity")
+read_journal = procedure_body(data_store, "Function", "ReadCorrectionJournal") or ""
+if "CorrectionJournalFolders(ReadCorrectionJournalText(journalPath), sourceStoreID, sourceEntryID)" not in read_journal:
+    fail("journal reads must filter the complete source identity")
+clear_journal = procedure_body(data_store, "Sub", "ClearCorrectionJournal") or ""
+if not all(token in clear_journal for token in (
+    "If Not scoped Then Exit Sub",
+    "If Len(CorrectionRecordDestination(CStr(record), sourceStoreID, sourceEntryID)) = 0 Then retained.Add CStr(record)",
+    "SaveCorrectionJournal journalPath, retained",
+)) or re.search(r"\bKill\b", clear_journal, re.I):
+    fail("journal cleanup must preserve other sources and unknown records")
+write_journal = procedure_body(data_store, "Sub", "JournalCorrectionFolders") or ""
+if "PreserveUnscopedCorrectionJournal journalPath" not in write_journal:
+    fail("unscoped journal data must be preserved before scoped writes")
+if "SaveCorrectionJournal journalPath, lines" not in write_journal or re.search(r"OpenTextFile|CreateTextFile", write_journal, re.I):
+    fail("journal writes must use staged replacement")
+stage_journal = procedure_body(data_store, "Sub", "SaveCorrectionJournal") or ""
+verify_at = stage_journal.find('If ReadCorrectionJournalText(path & ".tmp") <> contents')
+promote_at = stage_journal.find('Name path & ".tmp" As path')
+if not (0 <= verify_at < promote_at) or 'If Not scoped Or checked.Count <> lines.Count' not in stage_journal:
+    fail("journal staging must be read back and validated before promotion")
+if 'If previousMoved And Not promoted Then Name path & ".previous" As path' not in stage_journal:
+    fail("failed journal promotion must restore prior records")
+pending_replay = procedure_body(reader, "Function", "ReconcilePendingCorrections") or ""
+if pending_replay.count("ReadCorrectionJournal(sourceStoreID, sourceEntryID)") != 2:
+    fail("pending replay must read only the active source before scanning and rebuilding")
+for kind, name, call in (
+    ("Function", "ReconcileManualCorrections", "ReconcilePendingCorrections(stats, folders, learnedCount, sourceFolder.StoreID, sourceFolder.EntryID)"),
+    ("Sub", "ApplyCorrectionCandidate", "JournalCorrectionFolders affected, sourceStoreID, sourceEntryID"),
+    ("Function", "ConfirmFinalizedCorrection", "JournalCorrectionFolders pending, sourceStoreID, sourceEntryID"),
+):
+    if call not in (procedure_body(reader, kind, name) or ""):
+        fail(f"{name}: correction source identity must reach the journal")
+for kind, name, call in (
+    ("Sub", "RunMailSorter", "ClearCorrectionJournal source.StoreID, source.EntryID"),
+    ("Function", "ReconcileSuccessfulDestinations", "ClearCorrectionJournal sourceStoreID, sourceEntryID"),
+):
+    if call not in (procedure_body(mail_sorter, kind, name) or ""):
+        fail(f"{name}: successful save must clear only its source records")
+finalize_learning = procedure_body(mail_sorter, "Function", "ReconcileSuccessfulDestinations") or ""
+model_scope_at = finalize_learning.find("If modelStoreID <> sourceStoreID Or modelSourceID <> sourceEntryID Then Exit Function")
+replay_at = finalize_learning.find("ReconcilePendingCorrections")
+if not (0 <= model_scope_at < replay_at):
+    fail("Finalize replay must match the persisted model source")
+
 if errors:
     print("VBA static checks FAILED:")
     for error in errors:

@@ -24,3 +24,21 @@ Linuxで `python tools/check_vba_static.py`、`python -m py_compile tools/check_
 `TestThreeStageReview` はEffective Destinationと20/100→10/90の判定、バッチ・KEEP・状態保持を検査する。`TestCorrectionReplacementRegressions` はPR #14の空署名、初回5倍、旧寄与除去、保存失敗時の再集計を検査する。`TestCorrectionJournalRetry` は独立した一時ファイルで、保存失敗を想定した修復記録の再読込・重複排除・完了後消去を検査する。これらはOutlook APIの統合テストを代替しない。
 
 全件処理済みの状態消去、KEEPや候補なしを残した明示終了、Outlook再起動後のレビュー再開、フォームのスクロールと長いフォルダーパスも確認する。
+
+## PR #15 P2: Source分離の回帰確認
+
+Linuxで静的チェックと13件の静的ガードテストを実行する。Source StoreID／Source Folder EntryIDの一致条件、他Sourceを保持する消去、旧形式の隔離、ステージング検証、Sourceを渡す呼出元、3段階のMove境界を検査する。
+
+VBAの `TestCorrectionJournalSourceIsolation` と `TestCorrectionJournalUnknownRecords` を追加し、既存の `TestCorrectionJournalRetry` をSource付きAPIへ更新した。これらはOutlookを操作せず独立した一時ファイルで以下を確認するが、LinuxではVBA自体を実行できないため未実行。
+
+| ケース | 回帰確認 |
+|---|---|
+| A | Store Aの記録をStore Bで読んでも空、予測モデルへ渡さない |
+| B | 同一StoreでSource A→Bに切り替えてもAの記録を返さない。B自身がAの旧移動先でも同様 |
+| C | Bの保存成功相当の消去後もAの記録を保持 |
+| D | Aへ戻るとAの未完了記録だけを再読込可能 |
+| E | 同一Sourceで複数回再集計・再保存しても寄与は5倍のまま |
+| F | 空、旧形式、未知schema、Source欠損、異なるStoreの移動先、自身を移動先とする不正行を適用しない。旧ファイルは全内容を隔離保持。不正行も保持。ステージング失敗では元ファイルを保持 |
+| G | 3つのSourceを混在させても対象だけ読込・消去 |
+
+Outlook ClassicではVBEコンパイルと全VBAセルフテストに加え、実際にAでモデル保存を失敗させ、レビューを明示終了してからBでRun→Finalizeを実行する。Bの候補に別StoreやBの元フォルダーが出現せず、Aの未完了記録が保持されること、Aへ戻った後の保存でAだけ消去されることを確認する。別Storeと同一Store内の別元フォルダーの両方で行う。実機でのこの障害注入、再集計、実移動は未検証。

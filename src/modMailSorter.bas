@@ -34,7 +34,7 @@ Public Sub RunMailSorter()
         Err.Raise vbObjectError + 103, , "Manual-correction reconciliation failed."
     If learnedCorrections > 0 Then
         SafeWriteModel stats, folders, LightweightSaveUpdatesRefreshTime()
-        ClearCorrectionJournal
+        ClearCorrectionJournal source.StoreID, source.EntryID
     End If
 
     Set mails = ReadAllMailMetadata(source)
@@ -107,7 +107,7 @@ Public Sub FinalizeMailSorter()
                 Set movedItem = MoveMailItem(item, destination)
                 moved = moved + 1
                 AddAffectedDestination affectedFolders, folderKey
-                If Not ConfirmFinalizedCorrection(movedItem, folderKey) Then learningFailures = learningFailures + 1
+                If Not ConfirmFinalizedCorrection(movedItem, folderKey, sourceStoreID, sourceEntryID) Then learningFailures = learningFailures + 1
                 If Not AppendAcceptedFeedback(feedbackMail, folderKey) Then learningFailures = learningFailures + 1
             End If
         End If
@@ -115,7 +115,7 @@ Public Sub FinalizeMailSorter()
     moveLoopCompleted = True
 
     If LightweightReconciliationRequired(affectedFolders) Then
-        If Not ReconcileSuccessfulDestinations(affectedFolders) Then learningFailures = learningFailures + 1
+        If Not ReconcileSuccessfulDestinations(affectedFolders, sourceStoreID, sourceEntryID) Then learningFailures = learningFailures + 1
     End If
 
     If ShouldClearFinalizeReviewState(moveLoopCompleted, CountPendingReviewItems(source, batchID)) Then
@@ -133,7 +133,7 @@ Failed:
     AppendReviewTrace vbNullString, sourceStoreID, batchID, folderKey, "outlook-error: " & fatalDescription
     If ShouldKeepFinalizeReviewState(moveLoopCompleted, reviewStateCleared) Then
         If ShouldReconcilePartialDestinations(moveLoopCompleted, affectedFolders) Then
-            Call ReconcileSuccessfulDestinations(affectedFolders)
+            Call ReconcileSuccessfulDestinations(affectedFolders, sourceStoreID, sourceEntryID)
         End If
         retryStateAvailable = ActiveReviewStateMatches(batchID, sourceStoreID, sourceEntryID)
         If ShouldAdvertiseFinalizeRetry(moveLoopCompleted, retryStateAvailable) And moved > 0 Then
@@ -196,11 +196,14 @@ Private Function ActiveReviewStateMatches(ByVal expectedBatchID As String, ByVal
         actualBatchID, actualStoreID, actualSourceEntryID, expectedBatchID, expectedStoreID, expectedSourceEntryID)
 End Function
 
-Private Function ReconcileSuccessfulDestinations(ByVal affectedFolders As Object) As Boolean
+Private Function ReconcileSuccessfulDestinations(ByVal affectedFolders As Object, ByVal sourceStoreID As String, ByVal sourceEntryID As String) As Boolean
     Dim stats As Object, folders As Object, reconciledStats As Object, learned As Long, key As Variant, folder As Object
+    Dim refreshedAt As Date, modelStoreID As String, modelSourceID As String, version As String
     On Error GoTo Failed
+    If Not ReadModelState(refreshedAt, modelStoreID, modelSourceID, version) Then Exit Function
+    If modelStoreID <> sourceStoreID Or modelSourceID <> sourceEntryID Then Exit Function
     If Not ReadModel(stats, folders) Then Exit Function
-    If Not ReconcilePendingCorrections(stats, folders, learned) Then Exit Function
+    If Not ReconcilePendingCorrections(stats, folders, learned, sourceStoreID, sourceEntryID) Then Exit Function
     For Each key In affectedFolders.Keys
         Set folder = ResolveDestinationFolder(CStr(key))
         If folder Is Nothing Then Exit Function
@@ -208,7 +211,7 @@ Private Function ReconcileSuccessfulDestinations(ByVal affectedFolders As Object
     Next
     If Not ReconcileAffectedFolders(stats, affectedFolders, reconciledStats) Then Exit Function
     SafeWriteModel reconciledStats, folders, LightweightSaveUpdatesRefreshTime()
-    ClearCorrectionJournal
+    ClearCorrectionJournal sourceStoreID, sourceEntryID
     ReconcileSuccessfulDestinations = True
     Exit Function
 Failed:

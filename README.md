@@ -42,7 +42,7 @@ Outlook Classic for Windowsの標準メール一覧で振り分け先を確認�
 
 表示名とは別にStoreID + EntryIDで識別します。`%LOCALAPPDATA%\OutlookMailSorter\` にモデル、バックアップ、レビュー状態、トレースを保存します。専用ビューは可能なら既存TableViewをコピーし、通常ビューとフラグを維持します。
 
-手動修正は実際の移動が成功した後、30日学習対象なら正しい移動先へrecency weightの5倍で反映します。再修正時は旧・新フォルダーを再集計します。修復対象を `correction_pending.tsv` に先に記録し、モデル保存成功後に消去するため、保存失敗後も重複加算せず再試行できます。軽量更新は72時間の更新時刻を変更しません。
+手動修正は実際の移動が成功した後、30日学習対象なら正しい移動先へrecency weightの5倍で反映します。再修正時は旧・新フォルダーを再集計します。修復対象をSource StoreID＋Source Folder EntryID付きで `correction_pending.tsv` に先に記録し、そのSourceのモデル保存成功後に該当記録だけ消去するため、保存失敗後も重複加算せず再試行できます。別Sourceの未完了記録は混入・消去しません。旧形式など所属不明のファイルは適用せず、更新が必要な際は `.unscoped-*` として隔離・保持します。軽量更新は72時間の更新時刻を変更しません。
 
 `decision_trace.tsv` の `decision_reason` は `candidate`（候補決定）、`no-content`（根拠不足）、`ambiguous`（競合）、`weak`（スコア不足）、`manual-auto/folder/none`（手動操作）を区別します。無効な移動先・Outlookエラーも記録します。
 
