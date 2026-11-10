@@ -4,7 +4,7 @@ Option Explicit
 Public Function FinalizeDecision(ByVal isCurrentBatch As Boolean, ByVal flagStatus As Long, ByVal hasValidDestination As Boolean) As String
     If Not isCurrentBatch Then FinalizeDecision = "IGNORE": Exit Function
     If flagStatus = olFlagMarked Then FinalizeDecision = "KEEP": Exit Function
-    If hasValidDestination Then FinalizeDecision = "MOVE" Else FinalizeDecision = "UNRESOLVED"
+    If hasValidDestination Then FinalizeDecision = "MOVE" Else FinalizeDecision = "SKIP"
 End Function
 
 Public Function ReviewBatchMatches(ByVal itemBatchID As String, ByVal activeBatchID As String) As Boolean
@@ -69,8 +69,8 @@ Public Function LightweightReconciliationRequired(ByVal affectedFolders As Objec
     LightweightReconciliationRequired = (affectedFolders.Count > 0)
 End Function
 
-Public Function ShouldClearFinalizeReviewState(ByVal moveLoopCompleted As Boolean) As Boolean
-    ShouldClearFinalizeReviewState = moveLoopCompleted
+Public Function ShouldClearFinalizeReviewState(ByVal moveLoopCompleted As Boolean, Optional ByVal remaining As Long = 0) As Boolean
+    ShouldClearFinalizeReviewState = moveLoopCompleted And remaining = 0
 End Function
 
 Public Function ShouldKeepFinalizeReviewState(ByVal moveLoopCompleted As Boolean, ByVal reviewStateCleared As Boolean) As Boolean
@@ -110,4 +110,13 @@ Public Function PredictionLabel(ByVal folderKey As String, ByVal labels As Objec
     Else
         PredictionLabel = MS_NO_CANDIDATE
     End If
+End Function
+
+Public Function EffectiveDestination(ByVal automaticKey As String, ByVal manualMode As String, ByVal manualKey As String) As String
+    Select Case manualMode
+        Case "", "AUTO": EffectiveDestination = automaticKey
+        Case "FOLDER": EffectiveDestination = manualKey
+        Case "NONE": EffectiveDestination = vbNullString
+        Case Else: EffectiveDestination = vbNullString
+    End Select
 End Function

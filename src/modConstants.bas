@@ -4,7 +4,7 @@ Option Explicit
 Public Const MS_APP_NAME As String = "OutlookMailSorter"
 Public Const MS_TRAINING_DAYS As Long = 30
 Public Const MS_REFRESH_HOURS As Double = 72#
-Public Const MS_PREDICTOR_VERSION As String = "4"
+Public Const MS_PREDICTOR_VERSION As String = "5"
 Public Const MS_MAX_SUBJECT_TOKENS As Long = 64
 Public Const MS_EXACT_WEIGHT As Double = 7#
 Public Const MS_TOPIC_WEIGHT As Double = 4#
@@ -38,3 +38,7 @@ Public Const olFolderDrafts As Long = 16
 Public Const olFolderJunk As Long = 23
 Public Const olFolderOutbox As Long = 4
 Public Const olFolderSentMail As Long = 5
+
+Public Const MS_PROP_MANUAL_MODE As String = "MailSorterManualMode"
+Public Const MS_PROP_MANUAL_KEY As String = "MailSorterManualKey"
+Public Const MS_DASL_MANUAL_MODE As String = "http://schemas.microsoft.com/mapi/string/{00020329-0000-0000-C000-000000000046}/MailSorterManualMode"

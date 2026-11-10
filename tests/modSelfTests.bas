@@ -34,6 +34,9 @@ Public Sub RunAllMailSorterTests()
     TestMalformedDatastore
     TestSafeModelPair
     TestStaleness
+    TestThreeStageReview
+    TestCorrectionReplacementRegressions
+    TestCorrectionJournalRetry
     Debug.Print "MailSorter tests: " & mPassed & " PASS, " & mFailed & " FAIL"
     If mFailed > 0 Then Err.Raise vbObjectError + 700, , CStr(mFailed) & " MailSorter test(s) failed"
 End Sub
@@ -401,8 +404,8 @@ Private Sub TestFinalizeDecisions()
     AssertEqual "actively marked current-batch item is kept", "KEEP", FinalizeDecision(True, olFlagMarked, False)
     AssertEqual "no-flag candidate moves", "MOVE", FinalizeDecision(True, olNoFlag, True)
     AssertEqual "completed flag is not KEEP", "MOVE", FinalizeDecision(True, olFlagComplete, True)
-    AssertEqual "completed flag without candidate is unresolved", "UNRESOLVED", FinalizeDecision(True, olFlagComplete, False)
-    AssertEqual "no-flag no-candidate blocks finalize", "UNRESOLVED", FinalizeDecision(True, olNoFlag, False)
+    AssertEqual "completed flag without candidate skips", "SKIP", FinalizeDecision(True, olFlagComplete, False)
+    AssertEqual "no-flag no-candidate skips only that mail", "SKIP", FinalizeDecision(True, olNoFlag, False)
     AssertEqual "mail outside current batch ignored", "IGNORE", FinalizeDecision(False, olNoFlag, True)
     AssertTrue "state activates only after complete preparation", ShouldActivateReviewState(True, True)
     AssertTrue "partial preparation cannot activate state", Not ShouldActivateReviewState(False, True)
@@ -521,4 +524,104 @@ End Sub
 
 Private Sub AssertNear(ByVal name As String, ByVal expected As Double, ByVal actual As Double, ByVal tolerance As Double)
     AssertTrue name, Abs(expected - actual) <= tolerance
+End Sub
+
+Private Sub TestThreeStageReview()
+    Dim i As Long, moves As Long, pending As Long, key As String, remaining As Collection
+    Set remaining = New Collection
+    AssertEqual "automatic effective destination", "S|A", EffectiveDestination("S|A", "AUTO", "S|B")
+    AssertEqual "legacy automatic state", "S|A", EffectiveDestination("S|A", "", "")
+    AssertEqual "manual overrides prediction", "S|B", EffectiveDestination("S|A", "FOLDER", "S|B")
+    AssertEqual "manual supplies missing candidate", "S|B", EffectiveDestination("", "FOLDER", "S|B")
+    AssertEqual "manual none prevents move", "", EffectiveDestination("S|A", "NONE", "S|B")
+    AssertEqual "restore automatic ignores stale override", "S|A", EffectiveDestination("S|A", "AUTO", "S|B")
+    AssertEqual "corrupt mode fails closed", "", EffectiveDestination("S|A", "bad", "S|B")
+    For i = 1 To 120
+        key = vbNullString
+        If i <= 20 Then key = EffectiveDestination("S|A", "AUTO", "")
+        If FinalizeDecision(True, olNoFlag, Len(key) > 0) = "MOVE" Then
+            moves = moves + 1
+        Else
+            remaining.Add i
+        End If
+    Next
+    AssertTrue "20 candidates move alongside 100 no-candidates", moves = 20 And remaining.Count = 100
+    AssertTrue "partial review and batch preserved", Not ShouldClearFinalizeReviewState(True, remaining.Count)
+    moves = 0
+    For i = 1 To remaining.Count
+        key = vbNullString
+        If i <= 10 Then key = EffectiveDestination("", "FOLDER", "S|B")
+        If FinalizeDecision(True, olNoFlag, Len(key) > 0) = "MOVE" Then moves = moves + 1 Else pending = pending + 1
+    Next
+    AssertTrue "retry processes remaining messages only", moves = 10 And pending = 90
+    For i = 1 To 3
+        AssertEqual "multiple selected items use same override", "S|B", EffectiveDestination("S|A", "FOLDER", "S|B")
+    Next
+    AssertEqual "KEEP overrides valid destination", "KEEP", FinalizeDecision(True, olFlagMarked, True)
+    AssertEqual "other batch ignored", "IGNORE", FinalizeDecision(False, olNoFlag, True)
+    AssertEqual "invalid folder skipped", "SKIP", FinalizeDecision(True, olNoFlag, False)
+    AssertTrue "all processed clears review", ShouldClearFinalizeReviewState(True, 0)
+    AssertTrue "move stays processed after save failure", MoveRemainsProcessed(True, False)
+End Sub
+
+Private Sub TestCorrectionReplacementRegressions()
+    Dim stats As Object, scanned As Object, emptyScan As Object, affected As Object
+    Dim mail As clsMailRecord, signature As String, feature As String
+    Set stats = CreateObject("Scripting.Dictionary")
+    Set scanned = CreateObject("Scripting.Dictionary")
+    Set emptyScan = CreateObject("Scripting.Dictionary")
+    Set mail = SampleMail()
+    feature = "prior" & vbTab & "*" & vbTab
+    ' PR #14: absent signatures must never multiply ordinary history.
+    AssertNear "empty signature is not a correction", 1#, TrainingExampleWeight(1#, "", "", "S|A", ""), 0.0001
+    signature = CorrectionSignature("batch", "S|A", "S|B")
+    AddMailFeatures scanned, mail, "S|B", TrainingExampleWeight(1#, "batch", "S|A", "S|B", signature)
+    ' A new item was absent from the cached model: the whole 5x must be present.
+    ReplaceFolderStatistics stats, scanned, "S|B"
+    AssertNear "first correction is full 5x", 5#, stats(feature & "S|B"), 0.0001
+    ReplaceFolderStatistics stats, scanned, "S|B"
+    AssertNear "repeat reconciliation adds nothing", 5#, stats(feature & "S|B"), 0.0001
+    Set affected = CorrectionAffectedFolders("S|C", signature)
+    AssertTrue "later correction repairs old and new destinations", affected.Exists("S|B") And affected.Exists("S|C")
+    Set scanned = CreateObject("Scripting.Dictionary")
+    signature = CorrectionSignature("batch", "S|A", "S|C")
+    AddMailFeatures scanned, mail, "S|C", TrainingExampleWeight(1#, "batch", "S|A", "S|C", signature)
+    ReplaceFolderStatistics stats, emptyScan, "S|B"
+    ReplaceFolderStatistics stats, scanned, "S|C"
+    AssertTrue "old correction contribution removed", Not StatsContainFolder(stats, "S|B")
+    AssertNear "new correction contributes once", 5#, stats(feature & "S|C"), 0.0001
+    ' A failed save leaves repair intent; replay against stale OR saved data is identical.
+    Set stats = CreateObject("Scripting.Dictionary")
+    ReplaceFolderStatistics stats, scanned, "S|C"
+    ReplaceFolderStatistics stats, scanned, "S|C"
+    AssertNear "save-failure replay restores exactly 5x", 5#, stats(feature & "S|C"), 0.0001
+    AssertTrue "return to original destination is reconciled", IsUnlearnedManualCorrection("batch", "S|A", "S|A", signature)
+    signature = CorrectionSignature("batch", MS_NO_CANDIDATE, "S|C")
+    AssertNear "confirmed manual choice from no candidate learns 5x", 5#, TrainingExampleWeight(1#, "batch", MS_NO_CANDIDATE, "S|C", signature), 0.0001
+End Sub
+
+Private Sub TestCorrectionJournalRetry()
+    Dim fs As Object, path As String, affected As Object, restored As Object
+    Dim errorNumber As Long, errorText As String
+    On Error GoTo Failed
+    Set fs = CreateObject("Scripting.FileSystemObject")
+    path = fs.BuildPath(fs.GetSpecialFolder(2), fs.GetTempName)
+    Set affected = CorrectionAffectedFolders("S|C", CorrectionSignature("batch", "S|A", "S|B"))
+    JournalCorrectionFolders affected, path
+    ' Simulate a failed model save: do not clear repair intent, reopen it on retry.
+    Set restored = ReadCorrectionJournal(path)
+    AssertTrue "failed save retains both repair destinations", restored.Exists("S|B") And restored.Exists("S|C")
+    JournalCorrectionFolders affected, path
+    Set restored = ReadCorrectionJournal(path)
+    AssertTrue "repair journal replay deduplicates destinations", restored.Count = 2
+    ClearCorrectionJournal path
+    Set restored = ReadCorrectionJournal(path)
+    AssertTrue "successful persistence permits repair intent cleanup", restored.Count = 0
+    Exit Sub
+Failed:
+    errorNumber = Err.Number: errorText = Err.Description
+    On Error Resume Next
+    If Len(path) > 0 Then fs.DeleteFile path, True
+    On Error GoTo 0
+    Err.Raise errorNumber, , errorText
 End Sub

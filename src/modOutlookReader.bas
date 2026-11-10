@@ -36,6 +36,7 @@ Private Sub AddColumns(ByVal table As Object)
     Dim names As Variant, n As Variant
     names = Array("EntryID", "MessageClass", "ReceivedTime", "SenderEmailAddress", "SenderName", "To", "CC", "Subject", "ConversationTopic")
     For Each n In names: table.Columns.Add CStr(n): Next
+    AddOptionalColumn table, MS_DASL_MANUAL_MODE
     AddOptionalColumn table, MS_DASL_BATCH_ID
     AddOptionalColumn table, MS_DASL_FOLDER_KEY
     AddOptionalColumn table, MS_DASL_LEARNED_CORRECTION
@@ -58,6 +59,7 @@ Private Function MailFromRow(ByVal row As Object, ByVal storeID As String) As cl
     m.SorterBatchID = SafeRow(row, MS_DASL_BATCH_ID)
     m.PredictedFolderKey = SafeRow(row, MS_DASL_FOLDER_KEY)
     m.LearnedCorrection = SafeRow(row, MS_DASL_LEARNED_CORRECTION)
+    If Len(m.PredictedFolderKey) = 0 And SafeRow(row, MS_DASL_MANUAL_MODE) = "FOLDER" Then m.PredictedFolderKey = MS_NO_CANDIDATE
     Set MailFromRow = m
 End Function
 
@@ -137,14 +139,15 @@ Public Function IsMailItemType(ByVal defaultItemType As Long) As Boolean
 End Function
 
 Public Function ReconcileAffectedFolders(ByVal currentStats As Object, ByVal affectedFolders As Object, ByRef reconciledStats As Object) As Boolean
-    Dim key As Variant, folder As Object
+    Dim key As Variant, folder As Object, scannedStats As Object
     On Error GoTo Failed
     Set reconciledStats = CloneStatistics(currentStats)
     For Each key In affectedFolders.Keys
         Set folder = ResolveFolder(CStr(key))
         If folder Is Nothing Then GoTo Failed
-        RemoveFolderStatistics reconciledStats, CStr(key)
-        ScanOneFolder folder, reconciledStats, CStr(key), Now - MS_TRAINING_DAYS
+        Set scannedStats = CreateObject("Scripting.Dictionary")
+        ScanOneFolder folder, scannedStats, CStr(key), Now - MS_TRAINING_DAYS
+        ReplaceFolderStatistics reconciledStats, scannedStats, CStr(key)
     Next
     ReconcileAffectedFolders = True
     Exit Function
@@ -192,22 +195,49 @@ End Function
 Public Function IsUnlearnedManualCorrection(ByVal batchID As String, ByVal predictedFolderKey As String, ByVal actualFolderKey As String, ByVal learnedCorrection As String) As Boolean
     Dim signature As String
     signature = CorrectionSignature(batchID, predictedFolderKey, actualFolderKey)
-    IsUnlearnedManualCorrection = (Len(signature) > 0 And predictedFolderKey <> actualFolderKey And learnedCorrection <> signature)
+    IsUnlearnedManualCorrection = (Len(signature) > 0 And (predictedFolderKey <> actualFolderKey Or Len(learnedCorrection) > 0) And learnedCorrection <> signature)
 End Function
 
 Public Function TrainingExampleWeight(ByVal normalWeight As Double, ByVal batchID As String, ByVal predictedFolderKey As String, ByVal actualFolderKey As String, Optional ByVal learnedCorrection As String = "") As Double
+    Dim signature As String
     TrainingExampleWeight = normalWeight
     If predictedFolderKey = actualFolderKey Then Exit Function
-    If learnedCorrection = CorrectionSignature(batchID, predictedFolderKey, actualFolderKey) Then _
+    signature = CorrectionSignature(batchID, predictedFolderKey, actualFolderKey)
+    If Len(signature) > 0 And learnedCorrection = signature Then _
         TrainingExampleWeight = normalWeight * MS_MANUAL_CORRECTION_MULTIPLIER
 End Function
 
-Public Function ReconcileManualCorrections(ByVal sourceFolder As Object, ByVal stats As Object, ByVal folders As Object, ByRef learnedCount As Long) As Boolean
+Public Function ReconcileManualCorrections(ByVal sourceFolder As Object, ByRef stats As Object, ByVal folders As Object, ByRef learnedCount As Long) As Boolean
     Dim excluded As Object, scanned As Long
     On Error GoTo Failed
     Set excluded = BuildExcludedFolderKeys(sourceFolder.Store)
     If Not ScanCorrectionTree(sourceFolder.Store.GetRootFolder, FolderKey(sourceFolder.StoreID, sourceFolder.EntryID), excluded, stats, folders, learnedCount, scanned) Then Exit Function
-    ReconcileManualCorrections = True
+    ReconcileManualCorrections = ReconcilePendingCorrections(stats, folders, learnedCount)
+Failed:
+End Function
+
+Public Function ReconcilePendingCorrections(ByRef stats As Object, ByVal folders As Object, ByRef learnedCount As Long) As Boolean
+    Dim affected As Object, rebuilt As Object, key As Variant, folder As Object
+    On Error GoTo Failed
+    Set affected = ReadCorrectionJournal()
+    If affected.Count > 0 Then
+        ' Pending successful destinations may be outside ordinary history exclusions.
+        For Each key In affected.Keys
+            Set folder = ResolveFolder(CStr(key))
+            If folder Is Nothing Then Exit Function
+            If Not ScanFolderCorrections(folder, CStr(key), stats, folders, learnedCount) Then Exit Function
+        Next
+        Set affected = ReadCorrectionJournal()
+        If Not ReconcileAffectedFolders(stats, affected, rebuilt) Then Exit Function
+        Set stats = rebuilt
+        For Each key In affected.Keys
+            Set folder = ResolveFolder(CStr(key))
+            folders(CStr(key)) = folder.FolderPath
+        Next
+        ' A failed previous save must be retried even when every marker matches.
+        If learnedCount = 0 Then learnedCount = 1
+    End If
+    ReconcilePendingCorrections = True
 Failed:
 End Function
 
@@ -236,7 +266,7 @@ Private Function ScanFolderCorrections(ByVal folder As Object, ByVal actualFolde
         If IsSortableMessageClass(SafeRow(row, "MessageClass")) Then
             Set mail = MailFromRow(row, folder.StoreID)
             If IsUnlearnedManualCorrection(mail.SorterBatchID, mail.PredictedFolderKey, actualFolderKey, mail.LearnedCorrection) Then
-                ApplyCorrectionCandidate mail, folder, actualFolderKey, stats, folders, learnedCount
+                ApplyCorrectionCandidate mail, actualFolderKey, learnedCount
             End If
         End If
     Loop
@@ -244,21 +274,57 @@ Private Function ScanFolderCorrections(ByVal folder As Object, ByVal actualFolde
 Failed:
 End Function
 
-Private Sub ApplyCorrectionCandidate(ByVal mail As clsMailRecord, ByVal folder As Object, ByVal actualFolderKey As String, ByVal stats As Object, ByVal folders As Object, ByRef learnedCount As Long)
-    Dim item As Object, parent As Object, signature As String, acknowledged As String
-    ' Optional named-property and item access failures make this correction unsafe,
-    ' so leave ordinary history intact and continue scanning other messages.
-    On Error GoTo UnsafeCorrection
+Private Sub ApplyCorrectionCandidate(ByVal mail As clsMailRecord, ByVal actualFolderKey As String, ByRef learnedCount As Long)
+    Dim item As Object, parent As Object, signature As String, acknowledged As String, predicted As String
+    Dim affected As Object
     Set item = GetMailItemByIDs(mail.EntryID, mail.StoreID)
     Set parent = item.Parent
     If FolderKey(parent.StoreID, parent.EntryID) <> actualFolderKey Then Exit Sub
-    signature = CorrectionSignature(ItemPropertyText(item, MS_PROP_BATCH_ID), ItemPropertyText(item, MS_PROP_FOLDER_KEY), actualFolderKey)
+    predicted = ItemPropertyText(item, MS_PROP_FOLDER_KEY)
+    If Len(predicted) = 0 And ItemPropertyText(item, MS_PROP_MANUAL_MODE) = "FOLDER" Then predicted = MS_NO_CANDIDATE
+    signature = CorrectionSignature(ItemPropertyText(item, MS_PROP_BATCH_ID), predicted, actualFolderKey)
     acknowledged = ItemPropertyText(item, MS_PROP_LEARNED_CORRECTION)
     If Len(signature) = 0 Or acknowledged = signature Then Exit Sub
-    If Not AcknowledgeManualCorrection(item, signature) Then Exit Sub
-    mail.LearnedCorrection = signature
-    AddMailFeatures stats, mail, actualFolderKey, RecencyWeight(mail.ReceivedTime, Now) * (MS_MANUAL_CORRECTION_MULTIPLIER - 1#)
-    folders(actualFolderKey) = folder.FolderPath
+    Set affected = CorrectionAffectedFolders(actualFolderKey, acknowledged)
+    ' Durable repair intent precedes item acknowledgment. Retained until model save succeeds.
+    JournalCorrectionFolders affected
+    If Not AcknowledgeManualCorrection(item, signature) Then Err.Raise vbObjectError + 150, , "Correction acknowledgment failed."
     learnedCount = learnedCount + 1
-UnsafeCorrection:
 End Sub
+
+Public Function CorrectionAffectedFolders(ByVal actualKey As String, ByVal previousSignature As String) As Object
+    Dim result As Object, parts() As String
+    Set result = CreateObject("Scripting.Dictionary")
+    AddAffectedDestination result, actualKey
+    parts = Split(previousSignature, vbTab)
+    If UBound(parts) = 2 Then AddAffectedDestination result, parts(2)
+    Set CorrectionAffectedFolders = result
+End Function
+
+Public Sub ReplaceFolderStatistics(ByVal stats As Object, ByVal scanned As Object, ByVal key As String)
+    Dim feature As Variant
+    RemoveFolderStatistics stats, key
+    For Each feature In scanned.Keys
+        If Right$(CStr(feature), Len(key) + 1) = vbTab & key Then stats(CStr(feature)) = CDbl(scanned(feature))
+    Next
+End Sub
+
+Public Function ConfirmFinalizedCorrection(ByVal item As Object, ByVal actualKey As String) As Boolean
+    Dim mail As New clsMailRecord, folder As Object, ignored As Long, pending As Object
+    On Error GoTo Failed
+    Set folder = item.Parent
+    mail.EntryID = item.EntryID: mail.StoreID = folder.StoreID
+    mail.SorterBatchID = ItemPropertyText(item, MS_PROP_BATCH_ID)
+    mail.PredictedFolderKey = ItemPropertyText(item, MS_PROP_FOLDER_KEY)
+    mail.LearnedCorrection = ItemPropertyText(item, MS_PROP_LEARNED_CORRECTION)
+    If Len(mail.PredictedFolderKey) = 0 And ItemPropertyText(item, MS_PROP_MANUAL_MODE) = "FOLDER" Then mail.PredictedFolderKey = MS_NO_CANDIDATE
+    If IsUnlearnedManualCorrection(mail.SorterBatchID, mail.PredictedFolderKey, actualKey, mail.LearnedCorrection) Then
+        Set pending = CorrectionAffectedFolders(actualKey, mail.LearnedCorrection)
+        JournalCorrectionFolders pending
+        ApplyCorrectionCandidate mail, actualKey, ignored
+    End If
+    ConfirmFinalizedCorrection = True
+    Exit Function
+Failed:
+    AppendReviewTrace mail.EntryID, mail.StoreID, mail.SorterBatchID, actualKey, "correction-pending"
+End Function

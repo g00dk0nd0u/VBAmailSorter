@@ -381,7 +381,7 @@ Public Sub StartDecisionTrace()
     Dim stream As Object
     On Error GoTo Failed
     Set stream = CreateObject("Scripting.FileSystemObject").CreateTextFile(DataPath("decision_trace.tsv"), True, True)
-    stream.WriteLine "EntryID" & vbTab & "predicted_folder" & vbTab & "best_score" & vbTab & "second_score" & vbTab & "content" & vbTab & "people" & vbTab & "prior" & vbTab & "decision_reason"
+    stream.WriteLine "EntryID" & vbTab & "StoreID" & vbTab & "BatchID" & vbTab & "predicted_folder" & vbTab & "best_score" & vbTab & "second_score" & vbTab & "content" & vbTab & "people" & vbTab & "prior" & vbTab & "decision_reason"
     stream.Close
 Failed:
 End Sub
@@ -391,7 +391,7 @@ Public Sub AppendDecisionTrace(ByVal mail As clsMailRecord, ByVal predictedFolde
     On Error GoTo Failed
     Set p = mail.Prediction
     Set stream = CreateObject("Scripting.FileSystemObject").OpenTextFile(DataPath("decision_trace.tsv"), 8, True, -1)
-    stream.WriteLine SanitizeField(mail.EntryID) & vbTab & SanitizeField(predictedFolder) & vbTab & CStr(p.BestScore) & vbTab & CStr(p.SecondScore) & vbTab & CStr(p.ContentContribution) & vbTab & CStr(p.PeopleContribution) & vbTab & CStr(p.PriorContribution) & vbTab & p.DecisionReason
+    stream.WriteLine SanitizeField(mail.EntryID) & vbTab & SanitizeField(mail.StoreID) & vbTab & SanitizeField(mail.SorterBatchID) & vbTab & SanitizeField(predictedFolder) & vbTab & CStr(p.BestScore) & vbTab & CStr(p.SecondScore) & vbTab & CStr(p.ContentContribution) & vbTab & CStr(p.PeopleContribution) & vbTab & CStr(p.PriorContribution) & vbTab & p.DecisionReason
     stream.Close
 Failed:
 End Sub
@@ -410,3 +410,47 @@ End Sub
 Public Function SanitizeField(ByVal value As String) As String
     SanitizeField = Replace(Replace(Replace(value, vbTab, " "), vbCr, " "), vbLf, " ")
 End Function
+
+Public Sub AppendReviewTrace(ByVal entryID As String, ByVal storeID As String, ByVal batchID As String, ByVal key As String, ByVal reason As String)
+    Dim stream As Object
+    On Error GoTo Failed
+    Set stream = CreateObject("Scripting.FileSystemObject").OpenTextFile(DataPath("decision_trace.tsv"), 8, True, -1)
+    stream.WriteLine SanitizeField(entryID) & vbTab & SanitizeField(storeID) & vbTab & SanitizeField(batchID) & vbTab & SanitizeField(key) & _
+        vbTab & "0" & vbTab & "0" & vbTab & "0" & vbTab & "0" & vbTab & "0" & vbTab & SanitizeField(reason)
+    stream.Close
+Failed:
+End Sub
+
+Public Function ReadCorrectionJournal(Optional ByVal journalPath As String = "") As Object
+    Dim result As Object, stream As Object, key As String
+    If Len(journalPath) = 0 Then journalPath = DataPath("correction_pending.tsv")
+    Set result = CreateObject("Scripting.Dictionary")
+    If Len(Dir$(journalPath)) > 0 Then
+        Set stream = CreateObject("Scripting.FileSystemObject").OpenTextFile(journalPath, 1, False, -1)
+        Do While Not stream.AtEndOfStream
+            key = stream.ReadLine
+            If Len(key) > 0 Then result(key) = True
+        Loop
+        stream.Close
+    End If
+    Set ReadCorrectionJournal = result
+End Function
+
+Public Sub JournalCorrectionFolders(ByVal folders As Object, Optional ByVal journalPath As String = "")
+    Dim stream As Object, key As Variant, checked As Object
+    If Len(journalPath) = 0 Then journalPath = DataPath("correction_pending.tsv")
+    Set stream = CreateObject("Scripting.FileSystemObject").OpenTextFile(journalPath, 8, True, -1)
+    For Each key In folders.Keys
+        stream.WriteLine CStr(key)
+    Next
+    stream.Close
+    Set checked = ReadCorrectionJournal(journalPath)
+    For Each key In folders.Keys
+        If Not checked.Exists(CStr(key)) Then Err.Raise vbObjectError + 151, , "Correction journal verification failed."
+    Next
+End Sub
+
+Public Sub ClearCorrectionJournal(Optional ByVal journalPath As String = "")
+    If Len(journalPath) = 0 Then journalPath = DataPath("correction_pending.tsv")
+    If Len(Dir$(journalPath)) > 0 Then Kill journalPath
+End Sub
