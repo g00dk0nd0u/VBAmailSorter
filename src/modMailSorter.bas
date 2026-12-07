@@ -11,6 +11,11 @@ Public Sub RunMailSorter()
     Set source = ActiveSourceFolder()
     If source Is Nothing Then Exit Sub
 
+    If Len(Dir$(DataPath("review.tsv"))) > 0 Then
+        MsgBox "An existing review is preserved. Continue adjustment/Finalize or explicitly EndMailSorterReview before starting again.", vbInformation, MS_APP_NAME
+        Exit Sub
+    End If
+
     If Not ModelMatchesSource(source.StoreID, source.EntryID, Now) Then
         If Not BuildModel(source, stats, folders) Then Err.Raise vbObjectError + 100, , "Model refresh failed; existing model was not replaced."
         SafeWriteModel stats, folders, True, source.StoreID, source.EntryID
@@ -27,8 +32,10 @@ Public Sub RunMailSorter()
 
     If Not ReconcileManualCorrections(source, stats, folders, learnedCorrections) Then _
         Err.Raise vbObjectError + 103, , "Manual-correction reconciliation failed."
-    If learnedCorrections > 0 Then _
+    If learnedCorrections > 0 Then
         SafeWriteModel stats, folders, LightweightSaveUpdatesRefreshTime()
+        ClearCorrectionJournal source.StoreID, source.EntryID
+    End If
 
     Set mails = ReadAllMailMetadata(source)
     Set featureIndex = BuildFeatureIndex(stats, folders)
@@ -47,6 +54,7 @@ Public Sub RunMailSorter()
         Set item = GetMailItemByIDs(mail.EntryID, mail.StoreID)
         WritePredictionProperties item, batchID, folderKey, displayValue
         If Not PredictionPropertiesMatch(item, batchID, folderKey, displayValue) Then Err.Raise vbObjectError + 127, , "Prediction property verification failed."
+        mail.SorterBatchID = batchID
         AppendDecisionTrace mail, displayValue
     Next
 
@@ -65,7 +73,7 @@ End Sub
 
 Public Sub FinalizeMailSorter()
     Dim batchID As String, sourceStoreID As String, sourceEntryID As String
-    Dim source As Object, item As Object, unresolved As Long, moved As Long, kept As Long
+    Dim source As Object, item As Object, movedItem As Object, skipped As Long, moved As Long, kept As Long
     Dim folderKey As String, actionName As String, destination As Object, feedbackMail As clsMailRecord
     Dim index As Long, learningFailures As Long, affectedFolders As Object
     Dim moveLoopCompleted As Boolean, reviewStateCleared As Boolean, retryStateAvailable As Boolean
@@ -80,25 +88,15 @@ Public Sub FinalizeMailSorter()
     Set source = GetFolderByIDs(sourceEntryID, sourceStoreID)
     Set affectedFolders = CreateObject("Scripting.Dictionary")
 
-    For index = 1 To source.Items.Count
-        Set item = source.Items(index)
-        If IsMailObject(item) Then
-            folderKey = ItemPropertyText(item, MS_PROP_FOLDER_KEY)
-            actionName = FinalizeDecision(ReviewBatchMatches(ItemPropertyText(item, MS_PROP_BATCH_ID), batchID), item.FlagStatus, IsResolvableFolderKey(folderKey))
-            If actionName = "UNRESOLVED" Then unresolved = unresolved + 1
-        End If
-    Next index
-
-    If unresolved > 0 Then
-        MsgBox CStr(unresolved) & " unflagged messages have no destination. Move them manually or flag them, then run Finalize again.", vbExclamation, MS_APP_NAME
-        Exit Sub
-    End If
-
     For index = source.Items.Count To 1 Step -1
         Set item = source.Items(index)
         If IsMailObject(item) Then
-            folderKey = ItemPropertyText(item, MS_PROP_FOLDER_KEY)
-            actionName = FinalizeDecision(ReviewBatchMatches(ItemPropertyText(item, MS_PROP_BATCH_ID), batchID), item.FlagStatus, IsResolvableFolderKey(folderKey))
+            folderKey = ItemEffectiveDestination(item)
+            actionName = FinalizeDecision(ReviewBatchMatches(ItemPropertyText(item, MS_PROP_BATCH_ID), batchID), item.FlagStatus, ValidReviewDestination(folderKey, source))
+            If actionName = "SKIP" Then skipped = skipped + 1
+            If actionName = "SKIP" And Len(folderKey) > 0 Then
+                AppendReviewTrace item.EntryID, sourceStoreID, batchID, folderKey, "invalid-destination"
+            End If
             If actionName = "KEEP" Then
                 kept = kept + 1
             ElseIf actionName = "MOVE" Then
@@ -106,9 +104,10 @@ Public Sub FinalizeMailSorter()
                 Set feedbackMail = New clsMailRecord
                 feedbackMail.EntryID = item.EntryID
                 feedbackMail.StoreID = sourceStoreID
-                MoveMailItem item, destination
+                Set movedItem = MoveMailItem(item, destination)
                 moved = moved + 1
                 AddAffectedDestination affectedFolders, folderKey
+                If Not ConfirmFinalizedCorrection(movedItem, folderKey, sourceStoreID, sourceEntryID) Then learningFailures = learningFailures + 1
                 If Not AppendAcceptedFeedback(feedbackMail, folderKey) Then learningFailures = learningFailures + 1
             End If
         End If
@@ -116,24 +115,25 @@ Public Sub FinalizeMailSorter()
     moveLoopCompleted = True
 
     If LightweightReconciliationRequired(affectedFolders) Then
-        If Not ReconcileSuccessfulDestinations(affectedFolders) Then learningFailures = learningFailures + 1
+        If Not ReconcileSuccessfulDestinations(affectedFolders, sourceStoreID, sourceEntryID) Then learningFailures = learningFailures + 1
     End If
 
-    If ShouldClearFinalizeReviewState(moveLoopCompleted) Then
+    If ShouldClearFinalizeReviewState(moveLoopCompleted, CountPendingReviewItems(source, batchID)) Then
         ClearReviewState
         reviewStateCleared = True
     End If
     If FinalizeWarningRequired(moveLoopCompleted, learningFailures) Then
-        MsgBox CStr(moved) & " messages moved; " & CStr(kept) & " flagged messages kept. Learning or persistence could not be fully updated.", vbExclamation, MS_APP_NAME
+        MsgBox CStr(moved) & " messages moved; " & CStr(kept) & " flagged messages kept; " & CStr(skipped) & " messages skipped. Learning or persistence could not be fully updated.", vbExclamation, MS_APP_NAME
     Else
-        MsgBox CStr(moved) & " messages moved; " & CStr(kept) & " flagged messages kept.", vbInformation, MS_APP_NAME
+        MsgBox CStr(moved) & " messages moved; " & CStr(kept) & " flagged messages kept; " & CStr(skipped) & " messages skipped. Pending messages remain available for adjustment and Finalize.", vbInformation, MS_APP_NAME
     End If
     Exit Sub
 Failed:
     fatalDescription = Err.Description
+    AppendReviewTrace vbNullString, sourceStoreID, batchID, folderKey, "outlook-error: " & fatalDescription
     If ShouldKeepFinalizeReviewState(moveLoopCompleted, reviewStateCleared) Then
         If ShouldReconcilePartialDestinations(moveLoopCompleted, affectedFolders) Then
-            Call ReconcileSuccessfulDestinations(affectedFolders)
+            Call ReconcileSuccessfulDestinations(affectedFolders, sourceStoreID, sourceEntryID)
         End If
         retryStateAvailable = ActiveReviewStateMatches(batchID, sourceStoreID, sourceEntryID)
         If ShouldAdvertiseFinalizeRetry(moveLoopCompleted, retryStateAvailable) And moved > 0 Then
@@ -152,6 +152,42 @@ Failed:
     End If
 End Sub
 
+Public Sub ChangeMailSorterDestination()
+    Dim batchID As String, storeID As String, sourceID As String, mode As String, key As String
+    Dim source As Object, selected As Collection, item As Object, changed As Long
+    On Error GoTo Failed
+    If Not ReadReviewState(batchID, storeID, sourceID) Then
+        MsgBox "No active review batch.", vbInformation, MS_APP_NAME
+        Exit Sub
+    End If
+    Set source = GetFolderByIDs(sourceID, storeID)
+    Set selected = SelectedReviewItems(batchID, source)
+    If selected.Count = 0 Then
+        MsgBox "Select messages from the active review batch in its source folder.", vbInformation, MS_APP_NAME
+        Exit Sub
+    End If
+    If Not ChooseReviewDestination(source, mode, key) Then Exit Sub
+    If mode = "FOLDER" Then
+        If Not ValidReviewDestination(key, source) Then Err.Raise vbObjectError + 142, , "Invalid destination."
+    End If
+    For Each item In selected
+        WriteManualDestination item, mode, key
+        changed = changed + 1
+    Next
+    Exit Sub
+Failed:
+    MsgBox CStr(changed) & " messages updated before adjustment stopped: " & Err.Description, vbExclamation, MS_APP_NAME
+End Sub
+
+Public Sub EndMailSorterReview()
+    On Error GoTo Failed
+    If MsgBox("End the active review? Pending destination choices will no longer be executable in this batch.", vbQuestion + vbYesNo, MS_APP_NAME) <> vbYes Then Exit Sub
+    ClearReviewState
+    Exit Sub
+Failed:
+    MsgBox Err.Description, vbExclamation, MS_APP_NAME
+End Sub
+
 Private Function ActiveReviewStateMatches(ByVal expectedBatchID As String, ByVal expectedStoreID As String, ByVal expectedSourceEntryID As String) As Boolean
     Dim actualBatchID As String, actualStoreID As String, actualSourceEntryID As String
     Dim readSucceeded As Boolean
@@ -160,12 +196,22 @@ Private Function ActiveReviewStateMatches(ByVal expectedBatchID As String, ByVal
         actualBatchID, actualStoreID, actualSourceEntryID, expectedBatchID, expectedStoreID, expectedSourceEntryID)
 End Function
 
-Private Function ReconcileSuccessfulDestinations(ByVal affectedFolders As Object) As Boolean
-    Dim stats As Object, folders As Object, reconciledStats As Object
+Private Function ReconcileSuccessfulDestinations(ByVal affectedFolders As Object, ByVal sourceStoreID As String, ByVal sourceEntryID As String) As Boolean
+    Dim stats As Object, folders As Object, reconciledStats As Object, learned As Long, key As Variant, folder As Object
+    Dim refreshedAt As Date, modelStoreID As String, modelSourceID As String, version As String
     On Error GoTo Failed
+    If Not ReadModelState(refreshedAt, modelStoreID, modelSourceID, version) Then Exit Function
+    If modelStoreID <> sourceStoreID Or modelSourceID <> sourceEntryID Then Exit Function
     If Not ReadModel(stats, folders) Then Exit Function
+    If Not ReconcilePendingCorrections(stats, folders, learned, sourceStoreID, sourceEntryID) Then Exit Function
+    For Each key In affectedFolders.Keys
+        Set folder = ResolveDestinationFolder(CStr(key))
+        If folder Is Nothing Then Exit Function
+        folders(CStr(key)) = folder.FolderPath
+    Next
     If Not ReconcileAffectedFolders(stats, affectedFolders, reconciledStats) Then Exit Function
     SafeWriteModel reconciledStats, folders, LightweightSaveUpdatesRefreshTime()
+    ClearCorrectionJournal sourceStoreID, sourceEntryID
     ReconcileSuccessfulDestinations = True
     Exit Function
 Failed:

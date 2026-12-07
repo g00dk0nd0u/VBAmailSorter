@@ -33,7 +33,7 @@ def procedure_body(text: str, kind: str, name: str) -> str | None:
     return text[start.end():start.end() + end.start()]
 
 
-source_files = sorted([*SRC.glob("*.bas"), *SRC.glob("*.cls")])
+source_files = sorted([*SRC.glob("*.bas"), *SRC.glob("*.cls"), *SRC.glob("*.frm")])
 test_files = sorted(TESTS.glob("*.bas"))
 
 if not source_files:
@@ -75,7 +75,7 @@ for name, paths in sorted(public_procedures.items()):
             + ", ".join(str(p.relative_to(ROOT)) for p in unique_paths)
         )
 
-# Product constraints: metadata only, no UserForm architecture, no external DB/API stack.
+# Product constraints: metadata only, one narrowly scoped destination form, no external DB/API stack.
 for path in source_files:
     text = read(path)
     checks = {
@@ -92,8 +92,11 @@ for path in source_files:
     if re.search(r"\.\s*Body\b|\bBody\s*=", text, re.IGNORECASE):
         fail(f"{path.relative_to(ROOT)}: Body access is forbidden")
 
-if list(SRC.glob("*.frm")):
-    fail("src/: UserForm .frm files are not allowed in the current architecture")
+if {p.name for p in SRC.glob("*.frm")} != {"frmDestination.frm"}:
+    fail("src/: only the destination adjustment UserForm is allowed")
+form = read(SRC / "frmDestination.frm")
+if re.search(r"\b(?:Application|Session|UserProperties|MoveMailItem|AddMailFeatures)\b|\.Move\b", form, re.I):
+    fail("destination form must only return a selection to the adapter")
 
 all_src = "\n".join(read(p) for p in source_files)
 for legacy in ("frmMailSorter", "clsRowActionHandler", "clsGroupActionHandler"):
@@ -184,8 +187,8 @@ else:
         fail("src/modMailSorter.bas: active retry state must use validated ReadReviewState identifiers")
 
     source_item_loops = re.findall(r"(?im)^\s*For\s+index\s*=.*\bsource\.Items\.Count\b", finalize_body)
-    if len(source_item_loops) < 2:
-        fail("src/modMailSorter.bas: Finalize must validate and move only items still in source.Items")
+    if len(source_item_loops) != 1:
+        fail("src/modMailSorter.bas: Finalize must process only items still in source.Items")
 
     ordered_calls = [
         re.search(r"\bMoveMailItem\b", finalize_body, re.IGNORECASE),
@@ -308,6 +311,111 @@ if restore_backup is None or "TryReadValidatedModelPair" not in restore_backup:
 restore_staged = procedure_body(data_store, "Function", "RestoreStagedBackupPair")
 if restore_staged is None or "TryReadValidatedModelPair" not in restore_staged or "DeleteBackupPair" not in restore_staged:
     fail("src/modDataStore.bas: partial backup promotion recovery must validate or remove the authoritative pair")
+
+# Traverse local calls: prediction and adjustment must never reach the move adapter.
+procedures: dict[str, str] = {}
+for path in source_files:
+    source = read(path)
+    for kind, name in re.findall(r"(?im)^\s*(?:Public|Private)?\s*(Sub|Function)\s+(\w+)", source):
+        procedures[name.lower()] = procedure_body(source, kind, name) or ""
+
+def reachable(start: str) -> set[str]:
+    seen: set[str] = set()
+    pending = [start.lower()]
+    while pending:
+        name = pending.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        body = re.sub(r'"(?:""|[^"])*"|\x27[^\n]*', "", procedures.get(name, ""))
+        pending.extend(token.lower() for token in re.findall(r"\b\w+\b", body)
+                       if token.lower() in procedures and token.lower() not in seen)
+    return seen
+
+for entry in ("RunMailSorter", "ChangeMailSorterDestination"):
+    if "movemailitem" in reachable(entry):
+        fail(f"{entry}: prediction/adjustment must never reach MoveMailItem")
+if {"addmailfeatures", "acknowledgemanualcorrection", "safewritemodel"} & reachable("ChangeMailSorterDestination"):
+    fail("manual selection must not commit training")
+if "unresolved > 0" in mail_sorter.lower():
+    fail("no-candidate mail must not block the whole batch")
+if "CountPendingReviewItems(source, batchID)" not in mail_sorter:
+    fail("partial Finalize must preserve pending review state")
+apply_correction = procedure_body(reader, "Sub", "ApplyCorrectionCandidate") or ""
+if apply_correction.find("JournalCorrectionFolders") < 0 or not (apply_correction.find("JournalCorrectionFolders") < apply_correction.find("AcknowledgeManualCorrection")):
+    fail("correction repair journal must precede acknowledgment")
+for caller in ("RunMailSorter", "ReconcileSuccessfulDestinations"):
+    kind = "Sub" if caller == "RunMailSorter" else "Function"
+    body = procedure_body(mail_sorter, kind, caller) or ""
+    if not (0 <= body.find("SafeWriteModel") < body.find("ClearCorrectionJournal")):
+        fail(f"{caller}: repair intent must survive until durable model save")
+weight = procedure_body(reader, "Function", "TrainingExampleWeight") or ""
+if "Len(signature) > 0" not in weight:
+    fail("ordinary history must not match an empty correction signature")
+if "AddMailFeatures" in apply_correction:
+    fail("correction must replace folder statistics, not add incremental weight")
+
+# Pending repairs belong to a model source (Store + source folder), never just a destination.
+for name in ("ReadCorrectionJournal", "JournalCorrectionFolders", "ClearCorrectionJournal"):
+    declaration = re.search(rf"(?im)^Public (?:Sub|Function) {name}\(([^\r\n]*)", data_store)
+    if declaration is None or not all(f"ByVal {arg} As String" in declaration.group(1)
+                                      and f"Optional ByVal {arg}" not in declaration.group(1)
+                                      for arg in ("sourceStoreID", "sourceEntryID")):
+        fail(f"{name}: both source identity arguments must be mandatory")
+record_scope = procedure_body(data_store, "Function", "CorrectionRecordDestination") or ""
+if "parts(1) <> sourceStoreID Or parts(2) <> sourceEntryID" not in record_scope:
+    fail("journal records must match both source Store and source folder")
+if "UBound(parts) <> 3" not in record_scope or "IsCorrectionDestination" not in record_scope:
+    fail("journal records must reject malformed, foreign, and self destinations")
+destination_scope = procedure_body(data_store, "Function", "IsCorrectionDestination") or ""
+if "storeID = sourceStoreID And entryID <> sourceEntryID" not in destination_scope:
+    fail("repair destinations must belong to the source Store and exclude the source folder")
+parse_lines = procedure_body(data_store, "Function", "CorrectionJournalLines") or ""
+if 'lines(0) = "#correction-journal" & vbTab & "2"' not in parse_lines:
+    fail("legacy or unknown journal schemas must never establish source identity")
+read_journal = procedure_body(data_store, "Function", "ReadCorrectionJournal") or ""
+if "CorrectionJournalFolders(ReadCorrectionJournalText(journalPath), sourceStoreID, sourceEntryID)" not in read_journal:
+    fail("journal reads must filter the complete source identity")
+clear_journal = procedure_body(data_store, "Sub", "ClearCorrectionJournal") or ""
+if not all(token in clear_journal for token in (
+    "If Not scoped Then Exit Sub",
+    "If Len(CorrectionRecordDestination(CStr(record), sourceStoreID, sourceEntryID)) = 0 Then retained.Add CStr(record)",
+    "SaveCorrectionJournal journalPath, retained",
+)) or re.search(r"\bKill\b", clear_journal, re.I):
+    fail("journal cleanup must preserve other sources and unknown records")
+write_journal = procedure_body(data_store, "Sub", "JournalCorrectionFolders") or ""
+if "PreserveUnscopedCorrectionJournal journalPath" not in write_journal:
+    fail("unscoped journal data must be preserved before scoped writes")
+if "SaveCorrectionJournal journalPath, lines" not in write_journal or re.search(r"OpenTextFile|CreateTextFile", write_journal, re.I):
+    fail("journal writes must use staged replacement")
+stage_journal = procedure_body(data_store, "Sub", "SaveCorrectionJournal") or ""
+verify_at = stage_journal.find('If ReadCorrectionJournalText(path & ".tmp") <> contents')
+promote_at = stage_journal.find('Name path & ".tmp" As path')
+if not (0 <= verify_at < promote_at) or 'If Not scoped Or checked.Count <> lines.Count' not in stage_journal:
+    fail("journal staging must be read back and validated before promotion")
+if 'If previousMoved And Not promoted Then Name path & ".previous" As path' not in stage_journal:
+    fail("failed journal promotion must restore prior records")
+pending_replay = procedure_body(reader, "Function", "ReconcilePendingCorrections") or ""
+if pending_replay.count("ReadCorrectionJournal(sourceStoreID, sourceEntryID)") != 2:
+    fail("pending replay must read only the active source before scanning and rebuilding")
+for kind, name, call in (
+    ("Function", "ReconcileManualCorrections", "ReconcilePendingCorrections(stats, folders, learnedCount, sourceFolder.StoreID, sourceFolder.EntryID)"),
+    ("Sub", "ApplyCorrectionCandidate", "JournalCorrectionFolders affected, sourceStoreID, sourceEntryID"),
+    ("Function", "ConfirmFinalizedCorrection", "JournalCorrectionFolders pending, sourceStoreID, sourceEntryID"),
+):
+    if call not in (procedure_body(reader, kind, name) or ""):
+        fail(f"{name}: correction source identity must reach the journal")
+for kind, name, call in (
+    ("Sub", "RunMailSorter", "ClearCorrectionJournal source.StoreID, source.EntryID"),
+    ("Function", "ReconcileSuccessfulDestinations", "ClearCorrectionJournal sourceStoreID, sourceEntryID"),
+):
+    if call not in (procedure_body(mail_sorter, kind, name) or ""):
+        fail(f"{name}: successful save must clear only its source records")
+finalize_learning = procedure_body(mail_sorter, "Function", "ReconcileSuccessfulDestinations") or ""
+model_scope_at = finalize_learning.find("If modelStoreID <> sourceStoreID Or modelSourceID <> sourceEntryID Then Exit Function")
+replay_at = finalize_learning.find("ReconcilePendingCorrections")
+if not (0 <= model_scope_at < replay_at):
+    fail("Finalize replay must match the persisted model source")
 
 if errors:
     print("VBA static checks FAILED:")

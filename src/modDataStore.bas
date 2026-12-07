@@ -381,7 +381,7 @@ Public Sub StartDecisionTrace()
     Dim stream As Object
     On Error GoTo Failed
     Set stream = CreateObject("Scripting.FileSystemObject").CreateTextFile(DataPath("decision_trace.tsv"), True, True)
-    stream.WriteLine "EntryID" & vbTab & "predicted_folder" & vbTab & "best_score" & vbTab & "second_score" & vbTab & "content" & vbTab & "people" & vbTab & "prior" & vbTab & "decision_reason"
+    stream.WriteLine "EntryID" & vbTab & "StoreID" & vbTab & "BatchID" & vbTab & "predicted_folder" & vbTab & "best_score" & vbTab & "second_score" & vbTab & "content" & vbTab & "people" & vbTab & "prior" & vbTab & "decision_reason"
     stream.Close
 Failed:
 End Sub
@@ -391,7 +391,7 @@ Public Sub AppendDecisionTrace(ByVal mail As clsMailRecord, ByVal predictedFolde
     On Error GoTo Failed
     Set p = mail.Prediction
     Set stream = CreateObject("Scripting.FileSystemObject").OpenTextFile(DataPath("decision_trace.tsv"), 8, True, -1)
-    stream.WriteLine SanitizeField(mail.EntryID) & vbTab & SanitizeField(predictedFolder) & vbTab & CStr(p.BestScore) & vbTab & CStr(p.SecondScore) & vbTab & CStr(p.ContentContribution) & vbTab & CStr(p.PeopleContribution) & vbTab & CStr(p.PriorContribution) & vbTab & p.DecisionReason
+    stream.WriteLine SanitizeField(mail.EntryID) & vbTab & SanitizeField(mail.StoreID) & vbTab & SanitizeField(mail.SorterBatchID) & vbTab & SanitizeField(predictedFolder) & vbTab & CStr(p.BestScore) & vbTab & CStr(p.SecondScore) & vbTab & CStr(p.ContentContribution) & vbTab & CStr(p.PeopleContribution) & vbTab & CStr(p.PriorContribution) & vbTab & p.DecisionReason
     stream.Close
 Failed:
 End Sub
@@ -410,3 +410,176 @@ End Sub
 Public Function SanitizeField(ByVal value As String) As String
     SanitizeField = Replace(Replace(Replace(value, vbTab, " "), vbCr, " "), vbLf, " ")
 End Function
+
+Public Sub AppendReviewTrace(ByVal entryID As String, ByVal storeID As String, ByVal batchID As String, ByVal key As String, ByVal reason As String)
+    Dim stream As Object
+    On Error GoTo Failed
+    Set stream = CreateObject("Scripting.FileSystemObject").OpenTextFile(DataPath("decision_trace.tsv"), 8, True, -1)
+    stream.WriteLine SanitizeField(entryID) & vbTab & SanitizeField(storeID) & vbTab & SanitizeField(batchID) & vbTab & SanitizeField(key) & _
+        vbTab & "0" & vbTab & "0" & vbTab & "0" & vbTab & "0" & vbTab & "0" & vbTab & SanitizeField(reason)
+    stream.Close
+Failed:
+End Sub
+
+Private Function ValidCorrectionSource(ByVal sourceStoreID As String, ByVal sourceEntryID As String) As Boolean
+    ValidCorrectionSource = ValidCorrectionID(sourceStoreID) And ValidCorrectionID(sourceEntryID)
+End Function
+
+Private Function ValidCorrectionID(ByVal value As String) As Boolean
+    ValidCorrectionID = Len(value) > 0 And InStr(value, vbTab) = 0 And InStr(value, vbCr) = 0 And _
+        InStr(value, vbLf) = 0 And InStr(value, "|") = 0
+End Function
+
+Public Function IsCorrectionDestination(ByVal key As String, ByVal sourceStoreID As String, ByVal sourceEntryID As String) As Boolean
+    Dim storeID As String, entryID As String
+    If Not ValidCorrectionSource(sourceStoreID, sourceEntryID) Then Exit Function
+    SplitFolderKey key, storeID, entryID
+    IsCorrectionDestination = ValidCorrectionSource(storeID, entryID) And _
+        storeID = sourceStoreID And entryID <> sourceEntryID
+End Function
+
+Private Function CorrectionJournalLines(ByVal contents As String, ByRef scoped As Boolean) As Collection
+    Dim result As New Collection, lines() As String, index As Long, last As Long
+    scoped = False
+    If Len(contents) = 0 Then
+        Set CorrectionJournalLines = result
+        Exit Function
+    End If
+    lines = Split(Replace(Replace(contents, vbCrLf, vbLf), vbCr, vbLf), vbLf)
+    If lines(0) = "#correction-journal" & vbTab & "2" Then
+        scoped = True
+        last = UBound(lines)
+        If lines(last) = "" Then last = last - 1
+        For index = 1 To last
+            result.Add lines(index)
+        Next
+    End If
+    Set CorrectionJournalLines = result
+End Function
+
+Private Function CorrectionRecordDestination(ByVal record As String, ByVal sourceStoreID As String, ByVal sourceEntryID As String) As String
+    Dim parts() As String
+    If Len(record) = 0 Then Exit Function
+    parts = Split(record, vbTab)
+    If UBound(parts) <> 3 Then Exit Function
+    If parts(0) <> "pending" Then Exit Function
+    If parts(1) <> sourceStoreID Or parts(2) <> sourceEntryID Then Exit Function
+    If IsCorrectionDestination(parts(3), sourceStoreID, sourceEntryID) Then CorrectionRecordDestination = parts(3)
+End Function
+
+Public Function CorrectionJournalFolders(ByVal contents As String, ByVal sourceStoreID As String, ByVal sourceEntryID As String) As Object
+    Dim result As Object, lines As Collection, scoped As Boolean, record As Variant, key As String
+    Set result = CreateObject("Scripting.Dictionary")
+    Set lines = CorrectionJournalLines(contents, scoped)
+    If scoped And ValidCorrectionSource(sourceStoreID, sourceEntryID) Then
+        For Each record In lines
+            key = CorrectionRecordDestination(CStr(record), sourceStoreID, sourceEntryID)
+            If Len(key) > 0 Then result(key) = True
+        Next
+    End If
+    Set CorrectionJournalFolders = result
+End Function
+
+Public Function ReadCorrectionJournal(ByVal sourceStoreID As String, ByVal sourceEntryID As String, Optional ByVal journalPath As String = "") As Object
+    If Len(journalPath) = 0 Then journalPath = DataPath("correction_pending.tsv")
+    RecoverCorrectionJournal journalPath
+    Set ReadCorrectionJournal = CorrectionJournalFolders(ReadCorrectionJournalText(journalPath), sourceStoreID, sourceEntryID)
+End Function
+
+Public Sub JournalCorrectionFolders(ByVal folders As Object, ByVal sourceStoreID As String, ByVal sourceEntryID As String, Optional ByVal journalPath As String = "")
+    Dim contents As String, lines As Collection, scoped As Boolean, key As Variant, existing As Object
+    If Not ValidCorrectionSource(sourceStoreID, sourceEntryID) Then Err.Raise vbObjectError + 151, , "Correction source identity is required."
+    If Len(journalPath) = 0 Then journalPath = DataPath("correction_pending.tsv")
+    RecoverCorrectionJournal journalPath
+    contents = ReadCorrectionJournalText(journalPath)
+    Set lines = CorrectionJournalLines(contents, scoped)
+    If Not scoped And Len(Dir$(journalPath)) > 0 Then PreserveUnscopedCorrectionJournal journalPath
+    Set existing = CorrectionJournalFolders(contents, sourceStoreID, sourceEntryID)
+    For Each key In folders.Keys
+        If IsCorrectionDestination(CStr(key), sourceStoreID, sourceEntryID) Then
+            If Not existing.Exists(CStr(key)) Then
+                lines.Add "pending" & vbTab & sourceStoreID & vbTab & sourceEntryID & vbTab & CStr(key)
+                existing(CStr(key)) = True
+            End If
+        End If
+    Next
+    SaveCorrectionJournal journalPath, lines
+End Sub
+
+Public Sub ClearCorrectionJournal(ByVal sourceStoreID As String, ByVal sourceEntryID As String, Optional ByVal journalPath As String = "")
+    Dim lines As Collection, retained As New Collection, scoped As Boolean, record As Variant
+    If Not ValidCorrectionSource(sourceStoreID, sourceEntryID) Then Err.Raise vbObjectError + 151, , "Correction source identity is required."
+    If Len(journalPath) = 0 Then journalPath = DataPath("correction_pending.tsv")
+    RecoverCorrectionJournal journalPath
+    Set lines = CorrectionJournalLines(ReadCorrectionJournalText(journalPath), scoped)
+    ' Legacy/unknown sources are never assigned to the current model or deleted.
+    If Not scoped Then Exit Sub
+    For Each record In lines
+        If Len(CorrectionRecordDestination(CStr(record), sourceStoreID, sourceEntryID)) = 0 Then retained.Add CStr(record)
+    Next
+    SaveCorrectionJournal journalPath, retained
+End Sub
+
+Private Function ReadCorrectionJournalText(ByVal path As String) As String
+    Dim stream As Object
+    If Len(Dir$(path)) = 0 Then Exit Function
+    Set stream = CreateObject("Scripting.FileSystemObject").OpenTextFile(path, 1, False, -1)
+    ReadCorrectionJournalText = stream.ReadAll
+    stream.Close
+End Function
+
+Private Sub PreserveUnscopedCorrectionJournal(ByVal path As String)
+    Dim preservedPath As String, fs As Object
+    Set fs = CreateObject("Scripting.FileSystemObject")
+    Do
+        preservedPath = path & ".unscoped-" & fs.GetTempName
+    Loop While Len(Dir$(preservedPath)) > 0
+    Name path As preservedPath
+    AppendReviewTrace vbNullString, vbNullString, vbNullString, preservedPath, "correction-journal-preserved"
+End Sub
+
+Private Sub RecoverCorrectionJournal(ByVal path As String)
+    Dim lines As Collection, scoped As Boolean
+    If Len(Dir$(path & ".previous")) = 0 Then Exit Sub
+    If Len(Dir$(path)) > 0 Then
+        Set lines = CorrectionJournalLines(ReadCorrectionJournalText(path), scoped)
+        If scoped Then
+            ' Promotion completed before interruption; retain the old snapshot too.
+            PreserveUnscopedCorrectionJournal path & ".previous"
+            Exit Sub
+        End If
+        PreserveUnscopedCorrectionJournal path
+    End If
+    Name path & ".previous" As path
+End Sub
+
+Private Sub SaveCorrectionJournal(ByVal path As String, ByVal lines As Collection)
+    Dim stream As Object, record As Variant, contents As String, checked As Collection, scoped As Boolean
+    Dim previousMoved As Boolean, promoted As Boolean, errorText As String
+    On Error GoTo Failed
+    contents = "#correction-journal" & vbTab & "2" & vbCrLf
+    For Each record In lines
+        contents = contents & CStr(record) & vbCrLf
+    Next
+    Set stream = CreateObject("Scripting.FileSystemObject").CreateTextFile(path & ".tmp", True, True)
+    stream.Write contents
+    stream.Close
+    If ReadCorrectionJournalText(path & ".tmp") <> contents Then Err.Raise vbObjectError + 151, , "Correction journal verification failed."
+    Set checked = CorrectionJournalLines(ReadCorrectionJournalText(path & ".tmp"), scoped)
+    If Not scoped Or checked.Count <> lines.Count Then Err.Raise vbObjectError + 151, , "Correction journal schema verification failed."
+    If Len(Dir$(path)) > 0 Then
+        Name path As path & ".previous"
+        previousMoved = True
+    End If
+    Name path & ".tmp" As path
+    promoted = True
+    If previousMoved Then Kill path & ".previous"
+    Exit Sub
+Failed:
+    errorText = Err.Description
+    On Error Resume Next
+    stream.Close
+    If previousMoved And Not promoted Then Name path & ".previous" As path
+    On Error GoTo 0
+    Err.Raise vbObjectError + 151, MS_APP_NAME, "Correction journal save failed: " & errorText
+End Sub

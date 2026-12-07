@@ -37,11 +37,15 @@ Public Function ResolveDestinationFolder(ByVal folderKey As String) As Object
     Set ResolveDestinationFolder = ResolveFolder(folderKey)
 End Function
 
-Public Sub MoveMailItem(ByVal item As Object, ByVal destination As Object)
-    item.Move destination
-End Sub
+Public Function MoveMailItem(ByVal item As Object, ByVal destination As Object) As Object
+    Dim movedItem As Object
+    Set movedItem = item.Move(destination)
+    Set MoveMailItem = movedItem
+End Function
 
 Public Sub WritePredictionProperties(ByVal item As Object, ByVal batchID As String, ByVal folderKey As String, ByVal displayValue As String)
+    SetItemProperty item, MS_PROP_MANUAL_MODE, "AUTO", False
+    SetItemProperty item, MS_PROP_MANUAL_KEY, vbNullString, False
     SetItemProperty item, MS_PROP_DESTINATION, displayValue, True
     SetItemProperty item, MS_PROP_FOLDER_KEY, folderKey, False
     SetItemProperty item, MS_PROP_BATCH_ID, batchID, False
@@ -112,4 +116,82 @@ Private Function ViewFieldExists(ByVal reviewView As Object, ByVal fieldName As 
     ViewFieldExists = Not field Is Nothing
     Exit Function
 NotFound:
+End Function
+
+Public Function ItemEffectiveDestination(ByVal item As Object) As String
+    ItemEffectiveDestination = EffectiveDestination(ItemPropertyText(item, MS_PROP_FOLDER_KEY), _
+        ItemPropertyText(item, MS_PROP_MANUAL_MODE), ItemPropertyText(item, MS_PROP_MANUAL_KEY))
+End Function
+
+Public Function ValidReviewDestination(ByVal key As String, ByVal source As Object) As Boolean
+    Dim destination As Object
+    Set destination = ResolveDestinationFolder(key)
+    If destination Is Nothing Then Exit Function
+    ValidReviewDestination = destination.StoreID = source.StoreID And _
+        destination.EntryID <> source.EntryID And IsMailItemType(destination.DefaultItemType)
+End Function
+
+Public Function SelectedReviewItems(ByVal batchID As String, ByVal source As Object) As Collection
+    Dim result As New Collection, item As Object, parent As Object
+    For Each item In Application.ActiveExplorer.Selection
+        If IsMailObject(item) Then
+            Set parent = item.Parent
+            If parent.StoreID = source.StoreID And parent.EntryID = source.EntryID Then
+                If ReviewBatchMatches(ItemPropertyText(item, MS_PROP_BATCH_ID), batchID) Then result.Add item
+            End If
+        End If
+    Next
+    Set SelectedReviewItems = result
+End Function
+
+Public Function ChooseReviewDestination(ByVal source As Object, ByRef mode As String, ByRef key As String) As Boolean
+    Dim dialog As frmDestination, folders As Object
+    Set folders = CreateObject("Scripting.Dictionary")
+    CollectReviewFolders source.Store.GetRootFolder, source, folders
+    Set dialog = New frmDestination
+    dialog.LoadFolders folders
+    dialog.Show vbModal
+    ChooseReviewDestination = dialog.Accepted
+    If dialog.Accepted Then mode = dialog.SelectedMode: key = dialog.SelectedKey
+    Unload dialog
+End Function
+
+Private Sub CollectReviewFolders(ByVal folder As Object, ByVal source As Object, ByVal folders As Object)
+    Dim child As Object, key As String
+    key = FolderKey(folder.StoreID, folder.EntryID)
+    If ValidReviewDestination(key, source) Then folders(key) = folder.FolderPath
+    For Each child In folder.Folders
+        CollectReviewFolders child, source, folders
+    Next
+End Sub
+
+Public Sub WriteManualDestination(ByVal item As Object, ByVal mode As String, ByVal key As String)
+    Dim effective As String, destination As Object, label As String
+    effective = EffectiveDestination(ItemPropertyText(item, MS_PROP_FOLDER_KEY), mode, key)
+    label = MS_NO_CANDIDATE
+    If Len(effective) > 0 Then
+        Set destination = ResolveDestinationFolder(effective)
+        If destination Is Nothing Then
+            If mode = "FOLDER" Then Err.Raise vbObjectError + 140, , "Destination is unavailable."
+            label = "(unavailable) " & effective
+        Else
+            label = destination.FolderPath
+        End If
+    End If
+    SetItemProperty item, MS_PROP_MANUAL_MODE, mode, False
+    SetItemProperty item, MS_PROP_MANUAL_KEY, key, False
+    SetItemProperty item, MS_PROP_DESTINATION, label, True
+    item.Save
+    If ItemPropertyText(item, MS_PROP_MANUAL_MODE) <> mode Or ItemPropertyText(item, MS_PROP_MANUAL_KEY) <> key Then _
+        Err.Raise vbObjectError + 141, , "Manual destination verification failed."
+    AppendReviewTrace item.EntryID, item.Parent.StoreID, ItemPropertyText(item, MS_PROP_BATCH_ID), effective, "manual-" & LCase$(mode)
+End Sub
+
+Public Function CountPendingReviewItems(ByVal source As Object, ByVal batchID As String) As Long
+    Dim item As Object
+    For Each item In source.Items
+        If IsMailObject(item) Then
+            If ReviewBatchMatches(ItemPropertyText(item, MS_PROP_BATCH_ID), batchID) Then CountPendingReviewItems = CountPendingReviewItems + 1
+        End If
+    Next
 End Function

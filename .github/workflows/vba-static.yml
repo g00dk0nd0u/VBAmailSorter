@@ -23,3 +23,12 @@ jobs:
 
       - name: Check VBA architecture and constraints
         run: python tools/check_vba_static.py
+
+      - name: Exercise static safety guards
+        run: python -m unittest discover -s tests -p 'test_*.py' -v
+
+      - name: Check Python syntax
+        run: python -m py_compile tools/check_vba_static.py
+
+      - name: Check patch whitespace
+        run: git diff --check

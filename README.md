@@ -1,36 +1,53 @@
-# Outlook Mail Sorter (Classic VBA)
+# Outlook Classic VBA Mail Sorter
 
-Outlook Classic for Windows の通常のメール一覧をレビュー画面として使う、ローカル完結の振り分け支援マクロです。通常メールに加えて、受信フォルダー内の Meeting Request、更新、キャンセル、応答、転送通知を同じ workflow で扱います。本文、HTML 本文、添付ファイル、Outlook ルールには触れません。Calendar の AppointmentItem は対象外です。外部 DLL、実行ファイル、手動の参照設定は不要です。**New Outlook では動作しません。**
+Outlook Classic for Windowsの標準メール一覧で振り分け先を確認する、ローカル完結のVBAです。通常メールとMeeting Request・更新・キャンセル・応答・転送通知を扱います。CalendarのAppointmentItem、New Outlookは対象外です。本文・HTML本文・添付・Outlookルールには触れず、外部EXE、Pythonランタイム、Graph、DBを必要としません。
 
 ## 導入
 
-> `git clone` だけでは Outlook VBA にインストールされません。`VbaProject.OTM` は配布していません。
+1. Outlook Classicで `Alt+F11` を開く。
+2. VBEの **File > Import File...** から `src/` の `.bas`、`.cls`、`frmDestination.frm` をインポートする。更新時は同名の旧モジュールを置き換える。
+3. フォームはソース管理できるテキスト形式。空のフォーム上に標準MSFormsのComboBoxとボタンを実行時生成するため、別配布の `.frx` はない。VBE標準のMicrosoft Forms参照を使用する。
+4. **Debug > Compile** を行う。テストには `tests/modSelfTests.bas` もインポートし、VBEから `RunAllMailSorterTests` を実行する。
+5. 必要なら以下の公開マクロをQuick Access Toolbarに追加する。
 
-1. Outlook Classic で `Alt+F11` を押す。
-2. VBE の **File > Import File...** から `src/` の `.bas` と `.cls` をインポートする（標準モジュールを先に、クラスを後にします）。
-3. テストを使う場合は `tests/modSelfTests.bas` もインポートする。
+`git clone`だけではインストールされません。`VbaProject.OTM`は配布しません。フォームのインポートを含むOutlook実機確認は未実施です。
 
-UserForm のインポートや作成は不要です。必要なら `RunMailSorter` と `FinalizeMailSorter` を Outlook の Quick Access Toolbar に追加できます。
+## 3段階の使い方
 
-## 使い方
+**STEP 1 — 予測：`RunMailSorter`**
 
-1. Outlook Classic で Inbox または処理対象の元フォルダーを開く。
-2. `RunMailSorter` を実行する。
-3. Outlook 一覧の **MailSorterDestination** 列を確認する。
-4. 予測が違うメールは、通常どおり正しい Outlook フォルダーへ手動で移動する。
-5. 元フォルダーに残したいメールは、通常の Outlook フォローアップフラグを「フラグあり」に設定する（完了済みフラグは KEEP になりません）。
-6. 予測が正しいメールは何もしない。
-7. レビュー終了後に `FinalizeMailSorter` を実行する。
-8. 元フォルダーに残る、現在のバッチの未フラグ・予測ありメールだけが自動移動される。
+元フォルダーを開いて実行します。対象メールの移動先を予測し、専用TableViewの **MailSorterDestination** 列に表示します。候補なしは `(no candidate)` です。この段階でメールは移動しません。
 
-候補がない場合は `(no candidate)` と表示されます。未フラグの候補なしメールが残っていると Finalize は移動開始前に全体を中止するため、手動移動するかフラグを付けてから再実行してください。レビュー開始後に届いた新着メールには現在のバッチ ID がないため触れません。手動移動済みメールも元フォルダーにないため触れません。フラグは変更・解除しません。
+**STEP 2 — 確認・部分修正：`ChangeMailSorterDestination`**
 
-## 予測と保存
+一覧で1件または複数件を選択して実行します。プルダウンから同一Storeの有効なメールフォルダーをフルパスで選び、OKを押すと選択対象へ反映します。元フォルダー自身は選べません。
 
-学習対象は同一 Store の移動先フォルダーにある過去 30 日分の通常メールと Meeting/Invitation メッセージです。一方、レビュー対象は実行時に元フォルダーに存在する対象メッセージすべてであり、件数や30日には制限されません。会話トピック、送信者、To、件名（日本語 2/3-gram を含む）、CC、弱い移動先頻度を使い、頻度だけでは候補を出しません。
+- `Use original automatic prediction`：元の自動予測へ戻す。
+- `(no candidate) - do not move`：指定を解除し、移動対象外にする。
+- フォルダーパス：手動指定先を使う。
 
-予測は `MailSorterDestination` に表示し、実際の移動先は表示名ではなく `StoreID + EntryID` の `MailSorterFolderKey` で識別します。モデルと現在のレビュー状態は `%LOCALAPPDATA%\OutlookMailSorter\` に保存します。専用の **Mail Sorter Review** TableView は初回に現在の TableView をコピーして作るため、通常ビューを破壊しません。Outlook 標準のフラグ列はそのまま利用できます。
+キャンセルまたは右上の×では変更しません。自動予測は保持され、手動指定は別のUserPropertyに保存します。列は最終的に実行されるEffective Destinationを表示します。この段階でも移動・学習確定は行いません。複数件更新中のOutlookエラーでは、更新済み件数を表示します。
 
-## セルフテスト
+**STEP 3 — 明示的な実行：`FinalizeMailSorter`**
 
-`tests/modSelfTests.bas` をインポートして `RunAllMailSorterTests` を実行します。結果は VBE の Immediate Window (`Ctrl+G`) に `PASS` / `FAIL` で出力されます。Outlook の UserProperties、TableView、実移動は Outlook Classic 実機で確認してください。
+一覧を確認し、必要な修正が済んでから実行します。同一バッチで元フォルダーに残るメールのうち、有効なEffective Destinationがあり、KEEPフラグがないものだけを移動します。KEEPはOutlookの「フラグあり」で、完了済みフラグは含みません。無効な移動先は記録してスキップし、別バッチ・新着メールは処理しません。
+
+120件中20件に候補があれば20件だけを移動し、候補なし100件は残します。その後10件を手動指定して再Finalizeすると、その10件だけが移動します。移動済みメールは元フォルダーにないため再処理されません。
+
+未処理メール（KEEP・候補なし・エラーを含む）が残る間はBatch IDとレビュー状態を保持します。レビュー中のRun再実行は新規予測を開始せず、手動指定を保護します。全件処理済みなら状態を消去します。残したメールを含めて終了する場合は `EndMailSorterReview` を実行し、確認に回答します。終了だけでは移動しません。
+
+## 予測・学習・保存
+
+同一Storeの過去30日分の履歴を使い、72時間で全体モデルを更新します。元フォルダーと、そのStoreのDeleted Items・Drafts・Junk・Outbox・Sent Mailは通常の履歴走査から除外します。レビュー対象件数・期間には制限を設けません。会話トピック、件名（日本語2/3-gram）、送信者、To、CCなどを使い、頻度だけでは候補を作りません。閾値は下げていません。
+
+表示名とは別にStoreID + EntryIDで識別します。`%LOCALAPPDATA%\OutlookMailSorter\` にモデル、バックアップ、レビュー状態、トレースを保存します。専用ビューは可能なら既存TableViewをコピーし、通常ビューとフラグを維持します。
+
+手動修正は実際の移動が成功した後、30日学習対象なら正しい移動先へrecency weightの5倍で反映します。再修正時は旧・新フォルダーを再集計します。修復対象をSource StoreID＋Source Folder EntryID付きで `correction_pending.tsv` に先に記録し、そのSourceのモデル保存成功後に該当記録だけ消去するため、保存失敗後も重複加算せず再試行できます。別Sourceの未完了記録は混入・消去しません。旧形式など所属不明のファイルは適用せず、更新が必要な際は `.unscoped-*` として隔離・保持します。軽量更新は72時間の更新時刻を変更しません。
+
+`decision_trace.tsv` の `decision_reason` は `candidate`（候補決定）、`no-content`（根拠不足）、`ambiguous`（競合）、`weak`（スコア不足）、`manual-auto/folder/none`（手動操作）を区別します。無効な移動先・Outlookエラーも記録します。
+
+## 検証とクラウド起動
+
+Linuxでは `bash tools/cloud_setup.sh` で静的チェック、Python構文チェック、差分チェックを実行できます。次回向けの起動コマンドとしても利用できます。クラウド管理画面の起動設定への保存は別途必要です。
+
+検証範囲とOutlookでの受入手順は [docs/VERIFICATION.md](docs/VERIFICATION.md)、責務と保存方式は [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) を参照してください。LinuxではVBAセルフテスト、フォームインポート、UserProperties、TableView、実メールの移動は実行できません。
