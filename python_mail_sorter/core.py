@@ -217,7 +217,7 @@ class Review:
             # Transaction: outcome and correction together. A pending row remains on post-move failure.
             with self.db:
                 self.db.execute("UPDATE rows SET state='moved',result=? WHERE id=?",(new_id,m.id))
-                if not m.identity and r["mode"]=="FOLDER" and dest!=r["automatic"]:
+                if r["mode"]=="FOLDER" and dest!=r["automatic"]:
                     self.db.execute("INSERT OR IGNORE INTO corrections VALUES(?,?)",(dest,new_id))
                 self.db.execute("DELETE FROM cached WHERE scope=?",(self.scope,))
                 self._audit(m.id,"moved",dest)

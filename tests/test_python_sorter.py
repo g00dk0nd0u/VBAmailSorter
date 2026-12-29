@@ -1,5 +1,7 @@
 import tempfile
 import unittest
+from types import SimpleNamespace
+from python_mail_sorter.outlook import Outlook
 from datetime import datetime,timedelta
 from dataclasses import replace
 from pathlib import Path
@@ -128,4 +130,39 @@ class TestReview(unittest.TestCase):
         self.r.index(NOW);self.a.records=[]
         self.assertEqual(self.r.index(NOW+timedelta(hours=71))[("prior","*")]["a"],5)
         self.assertEqual(self.r.index(NOW+timedelta(hours=73)),{})
+class TestOutlookMoveBoundary(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import Mock
+        self.a=Outlook.__new__(Outlook)
+        self.a.store="store"
+        self.a.source=SimpleNamespace(EntryID="inbox",StoreID="store")
+        self.a.folders=lambda: {"a":"Alpha"}
+        self.folder=SimpleNamespace(EntryID="a",StoreID="store",DefaultItemType=0)
+        self.item=SimpleNamespace(Parent=self.a.source,EntryID="id",MessageClass="IPM.Note",
+                                  FlagStatus=0,Subject="sample",ReceivedTime=NOW,Move=Mock())
+        self.item.Move.return_value=SimpleNamespace(Parent=self.folder,EntryID="newid")
+        self.a.ns=SimpleNamespace(GetItemFromID=lambda i,s:self.item,GetFolderFromID=lambda i,s:self.folder)
+    def test_move_valid(self):
+        self.assertEqual(self.a.move("id","a"),"newid")
+        self.item.Move.assert_called_once_with(self.folder)
+    def test_keep_never_move(self):
+        self.item.FlagStatus=2
+        with self.assertRaises(RuntimeError):self.a.move("id","a")
+        self.item.Move.assert_not_called()
+    def test_unknown_flag_never_move(self):
+        del self.item.FlagStatus
+        with self.assertRaises(RuntimeError):self.a.move("id","a")
+        self.item.Move.assert_not_called()
+    def test_cross_store_destination_never_move(self):
+        self.folder.StoreID="other"
+        with self.assertRaises(RuntimeError):self.a.move("id","a")
+        self.item.Move.assert_not_called()
+    def test_meeting_request_metadata(self):
+        self.item.MessageClass="IPM.Schedule.Meeting.Request"
+        self.assertEqual(self.a.current("id").subject,"sample")
+        self.assertEqual(self.a.move("id","a"),"newid")
+    def test_reject_calendar(self):
+        self.item.MessageClass="IPM.Appointment"
+        with self.assertRaises(RuntimeError):self.a.move("id","a")
+        self.item.Move.assert_not_called()
 if __name__=="__main__":unittest.main()
