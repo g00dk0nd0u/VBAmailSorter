@@ -92,6 +92,38 @@ class TestReview(unittest.TestCase):
     def test_source_scope(self):
         self.a.scope="different"
         with self.assertRaises(ValueError):Review(self.path,self.a)
+    def test_external_manual_correction_unique_identity(self):
+        self.a.messages["0"]=replace(self.a.messages["0"],identity="unique")
+        self.r.prepare(NOW)
+        m=self.a.messages.pop("0")
+        self.a.records.append(("b",replace(m,id="changed")))
+        self.r.finalize(True)
+        idx=self.r.index(NOW,True)
+        self.assertEqual(idx[("prior","*")]["b"],5)
+        # A subsequent corrected location replaces the old contribution.
+        self.a.records=[(f,m) for f,m in self.a.records if m.identity!="unique"]
+        self.a.records.append(("a",replace(m,id="changed-again")))
+        idx=self.r.index(NOW,True)
+        self.assertNotIn("b",idx[("prior","*")])
+    def test_duplicate_identity_no_boost(self):
+        self.a.messages["0"]=replace(self.a.messages["0"],identity="duplicate")
+        self.r.prepare(NOW)
+        m=self.a.messages.pop("0")
+        self.a.records.extend([("b",replace(m,id="x")),("b",replace(m,id="y"))])
+        idx=self.r.index(NOW,True)
+        self.assertEqual(idx[("prior","*")]["b"],2)
+    def test_legacy_confirmed_signature_only(self):
+        m=replace(mail("x"),legacy_batch="batch",legacy_prediction="store|a",
+                  legacy_signature="batch\tstore|a\tstore|b")
+        self.a.records.append(("b",m))
+        self.a.records.append(("b",replace(m,id="y",legacy_signature="")))
+        self.assertEqual(self.r.index(NOW,True)[("prior","*")]["b"],6)
+    def test_pending_acknowledgment_does_not_move(self):
+        self.r.prepare(NOW)
+        self.r._state("1","pending","a")
+        self.assertFalse(self.r.acknowledge_pending("1"))
+        self.assertTrue(self.r.acknowledge_pending("1",True))
+        self.assertEqual(self.a.moves,[])
     def test_model_cache(self):
         self.r.index(NOW);self.a.records=[]
         self.assertEqual(self.r.index(NOW+timedelta(hours=71))[("prior","*")]["a"],5)

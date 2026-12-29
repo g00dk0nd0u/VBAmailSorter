@@ -18,6 +18,10 @@ class Mail:
     cc: str = ""
     received: str = ""
     flag: int = 0
+    identity: str = ""
+    legacy_batch: str = ""
+    legacy_prediction: str = ""
+    legacy_signature: str = ""
 
 def sortable(s):
     s = s.lower()
@@ -117,12 +121,15 @@ class Review:
         self.db=sqlite3.connect(path)
         self.db.row_factory=sqlite3.Row
         self.db.executescript("""
-        CREATE TABLE IF NOT EXISTS rows(id TEXT PRIMARY KEY, subject TEXT, automatic TEXT, reason TEXT, mode TEXT DEFAULT 'AUTO', manual TEXT, state TEXT DEFAULT 'review', result TEXT);
+        CREATE TABLE IF NOT EXISTS rows(id TEXT PRIMARY KEY, subject TEXT, automatic TEXT, reason TEXT, mode TEXT DEFAULT 'AUTO', manual TEXT, state TEXT DEFAULT 'review', result TEXT, reviewed_flag INTEGER DEFAULT -1);
         CREATE TABLE IF NOT EXISTS corrections(folder TEXT, id TEXT, PRIMARY KEY(folder,id));
         CREATE TABLE IF NOT EXISTS cached(scope TEXT PRIMARY KEY, stamp TEXT, data TEXT);
+        CREATE TABLE IF NOT EXISTS tracked(identity TEXT PRIMARY KEY, prediction TEXT, observed TEXT);
         CREATE TABLE IF NOT EXISTS audit(at TEXT, id TEXT, event TEXT, detail TEXT);
         CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
         """)
+        if not any(r[1]=='reviewed_flag' for r in self.db.execute('PRAGMA table_info(rows)')):
+            with self.db: self.db.execute('ALTER TABLE rows ADD COLUMN reviewed_flag INTEGER DEFAULT -1')
         self.scope=adapter.scope
         old=self.db.execute("SELECT value FROM meta WHERE key='scope'").fetchone()
         if old and old[0]!=self.scope: raise ValueError("Database belongs to another source folder")
@@ -137,6 +144,27 @@ class Review:
             return {(k,v):d for k,v,d in json.loads(row[1])}
         records=self.a.history(now)
         corrections={(r[0],r[1]) for r in self.db.execute("SELECT folder,id FROM corrections")}
+        # Only a uniquely identifiable, previously reviewed message that is no
+        # longer in the source may contribute learned correction evidence.
+        # Copy/duplicate ambiguity, stale markers and old records fail closed.
+        matches=defaultdict(list)
+        for f,m in records:
+            if m.identity: matches[m.identity].append((f,m))
+        in_source={m.identity for m in self.a.inbox() if m.identity}
+        for t in self.db.execute("SELECT * FROM tracked"):
+            if t["identity"] in in_source: continue
+            candidates=matches.get(t["identity"],[])
+            if len(candidates)==1:
+                f,m=candidates[0]
+                if f!=t["prediction"]: corrections.add((f,m.id))
+        store=self.scope.split("|",1)[0]
+        for f,m in records:
+            # Import only acknowledged legacy corrections. Never write VBA properties.
+            actual=store+"|"+f
+            predicted=m.legacy_prediction
+            if (m.legacy_batch and predicted.startswith(store+"|") and predicted!=actual
+                and m.legacy_signature=="\t".join((m.legacy_batch,predicted,actual))):
+                corrections.add((f,m.id))
         index=model(records,now,corrections)
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO cached VALUES(?,?,?)",(self.scope,now.isoformat(),json.dumps([(k,v,d) for (k,v),d in index.items()])))
@@ -145,10 +173,16 @@ class Review:
         if self.rows(): return self.rows()
         now=now or datetime.now()
         index=self.index(now)
+        messages=self.a.inbox()
+        identity_counts=defaultdict(int)
+        for m in messages:
+            if m.identity: identity_counts[m.identity]+=1
         with self.db:
-            for m in self.a.inbox():
+            for m in messages:
                 p=predict(m,index)
-                self.db.execute("INSERT INTO rows(id,subject,automatic,reason) VALUES(?,?,?,?)",(m.id,m.subject,p.dest,p.reason))
+                self.db.execute("INSERT INTO rows(id,subject,automatic,reason,reviewed_flag) VALUES(?,?,?,?,?)",(m.id,m.subject,p.dest,p.reason,m.flag))
+                if m.identity and identity_counts[m.identity]==1:
+                    self.db.execute("INSERT OR REPLACE INTO tracked VALUES(?,?,?)",(m.identity,p.dest,now.isoformat()))
         return self.rows()
     def edit(self, ids, mode, folder=None):
         if mode not in ("AUTO","FOLDER","NONE"): raise ValueError("Invalid mode")
@@ -167,7 +201,10 @@ class Review:
             try:
                 m=self.a.current(r["id"])
                 if m is None:
-                    self._state(r["id"],"absent"); counts["absent"]+=1; continue
+                    self._state(r["id"],"absent"); counts["absent"]+=1
+                    with self.db: self.db.execute("DELETE FROM cached WHERE scope=?",(self.scope,))
+                    continue
+                with self.db: self.db.execute("UPDATE rows SET reviewed_flag=? WHERE id=?",(m.flag,m.id))
                 if m.flag not in (0,1) or not dest or dest not in self.a.folders():
                     counts["keep_or_skip"]+=1; continue
                 # Persist intent before the COM call; interrupted intents are never retried blindly.
@@ -180,7 +217,7 @@ class Review:
             # Transaction: outcome and correction together. A pending row remains on post-move failure.
             with self.db:
                 self.db.execute("UPDATE rows SET state='moved',result=? WHERE id=?",(new_id,m.id))
-                if r["mode"]=="FOLDER" and dest!=r["automatic"]:
+                if not m.identity and r["mode"]=="FOLDER" and dest!=r["automatic"]:
                     self.db.execute("INSERT OR IGNORE INTO corrections VALUES(?,?)",(dest,new_id))
                 self.db.execute("DELETE FROM cached WHERE scope=?",(self.scope,))
                 self._audit(m.id,"moved",dest)
@@ -212,6 +249,7 @@ class Review:
             with self.db:
                 for r in self.rows(): self._audit(r["id"],"review_closed",r["state"])
                 self.db.execute("DELETE FROM rows")
+                self.db.execute("DELETE FROM cached WHERE scope=?",(self.scope,))
     def metrics(self):
         rows=self.rows()
         return {"reviewed":len(rows),"candidate":sum(bool(r["automatic"]) for r in rows),

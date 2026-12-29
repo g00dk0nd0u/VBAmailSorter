@@ -1,6 +1,7 @@
 """Classic Outlook COM only. Read metadata, never body/attachments; Move only on explicit workflow."""
 from .core import Mail, sortable
 from datetime import timedelta
+import hashlib
 
 def safe(item, name, default=""):
     try: return getattr(item,name)
@@ -12,11 +13,20 @@ def flag_status(item):
         try: return int(item.PropertyAccessor.GetProperty("http://schemas.microsoft.com/mapi/proptag/0x10900003"))
         except Exception: return -1
 
+def property_value(item, schema):
+    try: return str(item.PropertyAccessor.GetProperty(schema) or "")
+    except Exception: return ""
+
 def metadata(item):
     received=safe(item,"ReceivedTime",None)
+    message_id=property_value(item,"http://schemas.microsoft.com/mapi/proptag/0x1035001F").strip()
+    identity=hashlib.sha256(message_id.encode("utf8")).hexdigest() if message_id else ""
+    prefix="http://schemas.microsoft.com/mapi/string/{00020329-0000-0000-C000-000000000046}/"
     return Mail(str(item.EntryID),str(safe(item,"Subject")),str(safe(item,"ConversationTopic")),
                 str(safe(item,"SenderEmailAddress")),str(safe(item,"To")),str(safe(item,"CC")),
-                received.replace(tzinfo=None).isoformat() if received else "",flag_status(item))
+                received.replace(tzinfo=None).isoformat() if received else "",flag_status(item),identity,
+                property_value(item,prefix+"MailSorterBatchId"),property_value(item,prefix+"MailSorterFolderKey"),
+                property_value(item,prefix+"MailSorterLearnedCorrection"))
 
 class Outlook:
     def __init__(self):
@@ -57,7 +67,7 @@ class Outlook:
         except Exception:
             if any(m.id==id for m in self.inbox()): raise RuntimeError("Source lookup failed")
             return None
-        if str(item.Parent.EntryID)!=str(self.source.EntryID) or not sortable(str(safe(item,"MessageClass"))): return None
+        if str(item.Parent.StoreID)!=self.store or str(item.Parent.EntryID)!=str(self.source.EntryID) or not sortable(str(safe(item,"MessageClass"))): return None
         m=metadata(item)
         # Cannot confirm protection status: fail closed.
         return m
@@ -66,6 +76,10 @@ class Outlook:
         if m is None or m.flag not in (0,1) or destination not in self.folders(): raise RuntimeError("Unsafe/stale move")
         item=self.ns.GetItemFromID(id,self.store)
         folder=self.ns.GetFolderFromID(destination,self.store)
+        if str(folder.StoreID)!=self.store or str(folder.EntryID)==str(self.source.EntryID) or folder.DefaultItemType!=0:
+            raise RuntimeError("Destination changed")
+        if str(item.Parent.StoreID)!=self.store or str(item.Parent.EntryID)!=str(self.source.EntryID) or flag_status(item) not in (0,1):
+            raise RuntimeError("Source changed")
         new=item.Move(folder)
         if str(new.Parent.EntryID)!=destination: raise RuntimeError("Move destination unverified")
         return str(new.EntryID)

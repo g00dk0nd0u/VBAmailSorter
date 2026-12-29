@@ -39,7 +39,7 @@ def gui(review):
     def refresh():
         tree.delete(*tree.get_children())
         for r in review.rows():
-            tree.insert("", "end",iid=r["id"],values=(r["subject"],choices.get(review.effective(r),"(no candidate)"),r["reason"],r["state"]))
+            tree.insert("", "end",iid=r["id"],values=(r["subject"],choices.get(review.effective(r),"(no candidate)"),r["reason"],"KEEP" if r["state"]=="review" and r["reviewed_flag"]==2 else "要確認" if r["state"]=="review" and r["reviewed_flag"] not in (0,1) else r["state"]))
         status.set(str(review.metrics()))
     def action(fn):
         try: fn();refresh()
