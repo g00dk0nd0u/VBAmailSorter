@@ -51,3 +51,7 @@ Outlook Classic for Windowsの標準メール一覧で振り分け先を確認�
 Linuxでは `bash tools/cloud_setup.sh` で静的チェック、Python構文チェック、差分チェックを実行できます。次回向けの起動コマンドとしても利用できます。クラウド管理画面の起動設定への保存は別途必要です。
 
 検証範囲とOutlookでの受入手順は [docs/VERIFICATION.md](docs/VERIFICATION.md)、責務と保存方式は [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) を参照してください。LinuxではVBAセルフテスト、フォームインポート、UserProperties、TableView、実メールの移動は実行できません。
+
+## Python移行（試験版）
+
+VBA版を保持した独立MVPの起動・検証手順は [Python MailSorter](python_mail_sorter/README.md)。
